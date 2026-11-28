@@ -7,6 +7,7 @@ let CFG = { escola: {}, locais: [], categorias: [], temAdmin: true };
 let PUB = null;
 let ME = null;
 let REL = [];
+let MUR = [];
 let NOT = [];
 let ESC = null;
 let SUP = [];
@@ -14,6 +15,7 @@ let AREL = [], AUS = [], AMSG = [], AAUD = [];
 let carregando = true;
 let draft = { titulo: "", descricao: "", local: "", categoria: "", fotos: [] }, step = 1, lastSent = null, enviando = false;
 let regDraft = { nome: "", cpf: "", ra: "", aceite: false }, termsFrom = "boas-vindas";
+let muralFiltro = { status: "todos", local: "", ordem: "recentes", q: "" };
 let filtroRel = "todos", filtroResp = "todas", popOpen = false, faqQ = "", faqTopic = "";
 let aFiltro = { status: "todos", cat: "", local: "", q: "" }, aUsFiltro = "";
 const $ = (s, el = document) => el.querySelector(s);
@@ -102,8 +104,9 @@ async function api(method, url, body) {
   return data;
 }
 async function carregarAluno() {
-  const [r, n, e, s] = await Promise.all([api("GET", "/api/relatos"), api("GET", "/api/notificacoes"), api("GET", "/api/escola"), api("GET", "/api/suporte")]);
+  const [r, n, e, s, m] = await Promise.all([api("GET", "/api/relatos"), api("GET", "/api/notificacoes"), api("GET", "/api/escola"), api("GET", "/api/suporte"), api("GET", "/api/mural")]);
   REL = r.relatos;
+  MUR = m.relatos;
   NOT = n.notificacoes;
   ESC = e.resumo;
   CFG.escola = e.escola;
@@ -161,7 +164,7 @@ async function boot() {
   }, 30000);
 }
 const AUTH = ["site", "boas-vindas", "entrar", "cadastro", "termos"];
-const ALUNO = ["inicio", "novo-relato", "meus-relatos", "respostas", "estatisticas", "escola", "ajuda", "configuracoes"];
+const ALUNO = ["inicio", "novo-relato", "meus-relatos", "mural", "respostas", "estatisticas", "escola", "ajuda", "configuracoes"];
 const ADMIN = ["painel", "admin-relatos", "usuarios", "mensagens", "dados-escola", "registro", "configuracoes"];
 function go(h) {
   if (location.hash === "#" + h)
@@ -186,7 +189,7 @@ function render() {
     return;
   }
   const h = route();
-  const V = { "site": vSite, "boas-vindas": vWelcome, "entrar": vLogin, "cadastro": vRegister, "termos": vTerms, "inicio": vHome, "novo-relato": vNovo, "meus-relatos": vMeus, "respostas": vRespostas, "estatisticas": vStats, "escola": vEscola, "ajuda": vAjuda, "configuracoes": vConfig, "painel": vPainel, "admin-relatos": vAdminRelatos, "usuarios": vUsuarios, "mensagens": vMensagens, "dados-escola": vDadosEscola, "registro": vRegistro };
+  const V = { "site": vSite, "boas-vindas": vWelcome, "entrar": vLogin, "cadastro": vRegister, "termos": vTerms, "inicio": vHome, "novo-relato": vNovo, "meus-relatos": vMeus, "mural": vMural, "respostas": vRespostas, "estatisticas": vStats, "escola": vEscola, "ajuda": vAjuda, "configuracoes": vConfig, "painel": vPainel, "admin-relatos": vAdminRelatos, "usuarios": vUsuarios, "mensagens": vMensagens, "dados-escola": vDadosEscola, "registro": vRegistro };
   const fn = V[h];
   if (h === "site")
     $("#root").innerHTML = fn();
@@ -202,7 +205,7 @@ function shell(h, content) {
   const link = ([id, i, l, n]) => `<a href="#${id}" class="${h === id ? "on" : ""}" title="${l}">${ic(i)}<span class="lbl">${l}</span>${n ? `<span class="badge count">${n}</span><span class="nb"></span>` : ""}</a>`;
   const nav = isAdmin()
     ? [["painel", "layout-dashboard", "Painel"], ["admin-relatos", "inbox", "Relatos", u], ["usuarios", "users", "Usuários"], ["mensagens", "messages-square", "Mensagens", AMSG.filter(m => !m.resposta).length]]
-    : [["inicio", "home", "Início"], ["novo-relato", "file-plus-2", "Fazer relato"], ["meus-relatos", "list", "Meus relatos"], ["respostas", "message-square-text", "Respostas", u], ["estatisticas", "bar-chart-3", "Estatísticas"]];
+    : [["inicio", "home", "Início"], ["novo-relato", "file-plus-2", "Fazer relato"], ["meus-relatos", "list", "Meus relatos"], ["mural", "users", "Mural da escola"], ["respostas", "message-square-text", "Respostas", u], ["estatisticas", "bar-chart-3", "Estatísticas"]];
   const extra = isAdmin()
     ? `${link(["dados-escola", "school", "Dados da escola"])}${link(["registro", "history", "Registro e backup"])}<div class="nav-sep"></div>${link(["configuracoes", "settings", "Minha conta"])}`
     : `<a href="#escola" class="school ${h === "escola" ? "on" : ""}" title="Minha escola">${ic("school")}<span class="lbl">${esc(escolaNome())}</span></a><div class="nav-sep"></div>${link(["ajuda", "help-circle", "Ajuda"])}${link(["configuracoes", "settings", "Configurações"])}`;
@@ -230,7 +233,7 @@ function shell(h, content) {
     <a href="#meus-relatos" class="${h === "meus-relatos" ? "on" : ""}">${ic("list")}Relatos</a>
     <a href="#novo-relato" class="fab ${h === "novo-relato" ? "on" : ""}"><span class="c">${ic("plus")}</span>Relatar</a>
     <a href="#respostas" class="${h === "respostas" ? "on" : ""}">${ic("message-square-text")}Respostas${u ? '<span class="dot" style="top:2px;right:22%"></span>' : ""}</a>
-    <a href="#estatisticas" class="${h === "estatisticas" ? "on" : ""}">${ic("bar-chart-3")}Dados</a>`}</nav></div>`;
+    <a href="#mural" class="${h === "mural" ? "on" : ""}">${ic("users")}Mural</a>`}</nav></div>`;
 }
 function bell() { const n = NOT.filter(x => !x.lida).length; return `<button class="icon-btn" data-a="bell" aria-label="Notificações">${ic("bell")}${n ? '<span class="dot"></span>' : ""}</button>${popOpen ? notifPop() : ""}`; }
 function notifPop() {
@@ -329,7 +332,7 @@ function vSite() {
       <ul class="lp-list">
         <li>${ic("file-plus-2")}<div><b>Relato com foto e protocolo</b><span>Cada relato ganha um número para acompanhar.</span></div></li>
         <li>${ic("bell")}<div><b>Notificações</b><span>Você sabe quando a escola responder ou mudar o status.</span></div></li>
-        <li>${ic("bar-chart-3")}<div><b>Seus números</b><span>Veja quantos relatos já foram resolvidos.</span></div></li>
+        <li>${ic("users")}<div><b>Mural da escola</b><span>Veja os relatos dos colegas e apoie com “Eu também vi isso”.</span></div></li>
         <li>${ic("eye-off")}<div><b>Privacidade</b><span>Seu nome só aparece para a escola se você quiser.</span></div></li>
       </ul>
     </div>
@@ -347,7 +350,7 @@ function vSite() {
   <section class="lp-sec lp-alt"><div class="lp-in lp-safe">
     <div class="ph-icon">${ic("shield-check")}</div>
     <div><h2>Seus dados protegidos</h2>
-    <p class="lp-lead">Senhas criptografadas, CPF nunca guardado por inteiro e fotos que só você e a equipe da escola conseguem abrir. O tratamento dos dados segue a LGPD.</p>
+    <p class="lp-lead">Senhas criptografadas, CPF nunca guardado por inteiro e relatos que aparecem no mural sem o nome de quem enviou. O tratamento dos dados segue a LGPD.</p>
     <button class="link-btn" style="padding-left:0" data-a="termos-from" data-from="site">Ler os termos de uso</button></div>
   </div></section>
 
@@ -521,7 +524,7 @@ function vNovo() {
     <div class="field"><label for="d-categoria">Categoria <span class="req">*</span></label><select class="select" id="d-categoria"><option value="">Selecione a categoria</option>${CFG.categorias.map(l => `<option ${draft.categoria === l ? "selected" : ""}>${esc(l)}</option>`).join("")}</select></div>
    </div>
    <div class="field"><span class="label">Adicionar evidências <span style="color:var(--fg-3);font-weight:500">(opcional)</span></span>
-    <label class="drop" id="drop" for="d-files">${ic("upload-cloud")}<b>Clique para adicionar fotos</b><small>Até 5 imagens. Também dá para arrastar e soltar aqui. Evite fotografar rostos e documentos.</small></label>
+    <label class="drop" id="drop" for="d-files">${ic("upload-cloud")}<b>Clique para adicionar fotos</b><small>Até 5 imagens. Também dá para arrastar e soltar aqui. As fotos aparecem no mural da escola, então evite fotografar rostos e documentos.</small></label>
     <input type="file" id="d-files" accept="image/jpeg,image/png,image/webp" multiple hidden>
     <div class="slots">${[0, 1, 2, 3, 4].map(i => draft.fotos[i] ? `<div class="slot"><img src="${draft.fotos[i]}" alt="Evidência ${i + 1}"><button type="button" class="rm" data-a="rm-foto" data-i="${i}" aria-label="Remover foto">${ic("x")}</button></div>` : `<div class="slot">${ic("image-plus")}</div>`).join("")}</div></div>
    <div class="err" id="d-err"></div>
@@ -536,7 +539,7 @@ function vNovo() {
     ${draft.fotos.length ? `<div class="slots">${draft.fotos.map((f, i) => `<div class="slot"><img src="${f}" alt="Evidência ${i + 1}"></div>`).join("")}</div>` : `<p style="color:var(--fg-3)">Nenhuma foto anexada. Fotos ajudam a equipe a entender o problema mais rápido.</p>`}</section>
    <div style="display:flex;gap:10px;flex-wrap:wrap"><button class="btn" data-a="editar">${ic("arrow-left")} Voltar e editar</button><button class="btn primary" data-a="enviar" style="flex:1;min-width:180px" ${enviando ? "disabled" : ""}>${ic("send")} ${enviando ? "Enviando…" : "Enviar relato"}</button></div>
   </div><div class="stack">
-   <section class="panel"><h2 style="margin-bottom:12px">Para onde será enviado?</h2><div style="display:flex;gap:12px">${ic("school")}<div><b>${esc(escolaNome())}</b><p class="sub">${esc(CFG.escola.campus || "")}</p></div></div><p class="sub" style="margin-top:12px">Seu relato será encaminhado diretamente para a equipe responsável da sua escola.</p></section>
+   <section class="panel"><h2 style="margin-bottom:12px">Para onde será enviado?</h2><div style="display:flex;gap:12px">${ic("school")}<div><b>${esc(escolaNome())}</b><p class="sub">${esc(CFG.escola.campus || "")}</p></div></div><p class="sub" style="margin-top:12px">Seu relato será encaminhado para a equipe responsável e aparecerá no mural da escola, sem o seu nome.</p></section>
    <section class="panel"><h2 style="margin-bottom:12px">O que acontece agora?</h2><div class="timeline">
     <div class="tl done"><span class="c">${ic("mail")}</span><div><b>Envio para a equipe</b><small>Seu relato vai para a equipe responsável.</small></div></div>
     <div class="tl"><span class="c">${ic("clock")}</span><div><b>Acompanhamento</b><small>Você acompanha o status em “Meus relatos”.</small></div></div>
@@ -562,8 +565,43 @@ function relItem(r, opts = {}) {
   ${opts.admin ? `<div class="meta">${ic("user-round")} ${r.aluno.mostrarNome === false ? "Nome oculto pelo aluno" : esc(r.aluno.nome)}${r.aluno.turma ? " · " + esc(r.aluno.turma) : ""}</div>` : ""}
   <p class="rdesc">${esc(r.descricao)}</p>
   ${!opts.admin && ult ? `<div class="reply"><span class="ri">${ic("school")}</span><div><b>Resposta da escola</b><small>${fDT(ult.em)}</small><p>${esc(ult.texto)}</p></div></div>` : ""}
+  ${opts.admin && r.apoios ? `<p class="meta c-acc">${ic("hand")} ${r.apoios} aluno${r.apoios > 1 ? "s" : ""} também ${r.apoios > 1 ? "viram" : "viu"} isso</p>` : ""}
   ${opts.admin && r.respostas.length ? `<p class="meta">${ic("message-square-text")} ${r.respostas.length} resposta${r.respostas.length > 1 ? "s" : ""} enviada${r.respostas.length > 1 ? "s" : ""}</p>` : ""}
  </div>${ic("chevron-right", "chev")}</button>`;
+}
+function muralItem(r) {
+  const ult = r.respostas[r.respostas.length - 1];
+  return `<div class="ritem mural-item" data-a="mural-detalhe" data-id="${r.id}" role="button" tabindex="0">${thumb(r)}<div style="min-width:0">
+  <div class="rtop"><span class="rtitle">${ic(CAT_ICON[r.categoria] || "wrench")}${esc(r.titulo)}</span>${badge(r.status)}</div>
+  <div class="meta">${ic("map-pin")} ${esc(r.local)} · ${fD(r.criadoEm)} · ${r.meu ? `<span class="mine">${ic("user-round")}Seu relato</span>` : `${ic("user-round")} Aluno anônimo`}</div>
+  <p class="rdesc">${esc(r.descricao)}</p>
+  ${ult ? `<div class="reply"><span class="ri">${ic("school")}</span><div><b>Resposta da escola</b><small>${fD(ult.em)}</small><p>${esc(ult.texto)}</p></div></div>` : ""}
+  <div class="apoio-row">${r.meu ? `<span class="apoio-info">${ic("heart-handshake")}${r.apoios} aluno${r.apoios !== 1 ? "s" : ""} também ${r.apoios !== 1 ? "viram" : "viu"} isso</span>` : `<button class="apoio ${r.apoiei ? "on" : ""}" data-a="apoiar" data-id="${r.id}" aria-pressed="${r.apoiei}">${ic(r.apoiei ? "check" : "hand")}${r.apoiei ? "Você também viu" : "Eu também vi isso"}<span class="tnum">${r.apoios}</span></button>`}</div>
+ </div></div>`;
+}
+function vMural() {
+  const F = { todos: ["Todos", "layers", () => true], analise: ["Em análise", "hourglass", r => r.status === "analise" || r.status === "recebido"], resolvido: ["Resolvidos", "check-circle-2", r => r.status === "resolvido"], nao_resolvido: ["Não resolvidos", "alert-circle", r => r.status === "nao_resolvido"] };
+  const q = muralFiltro.q.toLowerCase();
+  let list = MUR.filter(F[muralFiltro.status][2]).filter(r => (!muralFiltro.local || r.local === muralFiltro.local) && (!q || (r.titulo + " " + r.descricao + " " + r.local + " " + r.categoria).toLowerCase().includes(q)));
+  list = muralFiltro.ordem === "apoiados" ? list.sort((a, b) => b.apoios - a.apoios || b.criadoEm.localeCompare(a.criadoEm)) : list.sort((a, b) => b.criadoEm.localeCompare(a.criadoEm));
+  const locais = [...new Set(MUR.map(r => r.local))].sort();
+  return pageHead("Mural da ", "escola", "Veja o que os colegas relataram. Se você também viu o problema, apoie: relatos com mais apoios chamam mais atenção da escola.", "users") + `
+  <div class="tabs">${Object.entries(F).map(([k, v]) => `<button class="tab ${muralFiltro.status === k ? "on" : ""}" data-a="mf-status" data-k="${k}">${ic(v[1])}${v[0]} <span class="tnum" style="color:var(--fg-3)">${MUR.filter(v[2]).length}</span></button>`).join("")}</div>
+  <div class="filters"><div class="search" style="flex:1;min-width:220px">${ic("search")}<input class="input" id="mf-q" placeholder="Buscar no mural" value="${esc(muralFiltro.q)}" aria-label="Buscar no mural"></div>
+   <select class="select" id="mf-local" aria-label="Filtrar por local"><option value="">Todos os locais</option>${locais.map(l => `<option ${muralFiltro.local === l ? "selected" : ""}>${esc(l)}</option>`).join("")}</select>
+   <div class="seg"><button class="${muralFiltro.ordem === "recentes" ? "on" : ""}" data-a="mf-ordem" data-k="recentes">Recentes</button><button class="${muralFiltro.ordem === "apoiados" ? "on" : ""}" data-a="mf-ordem" data-k="apoiados">Mais apoiados</button></div></div>
+  <div class="rlist">${list.length ? list.map(muralItem).join("") : MUR.length ? empty("search-x", "Nenhum relato com esses filtros.", "Mude os filtros ou limpe a busca.") : empty("users", "O mural ainda está vazio.", "Quando os alunos enviarem relatos, eles aparecem aqui sem o nome de quem enviou.", `<button class="btn primary sm" data-a="novo">${ic("plus")} Fazer o primeiro relato</button>`)}</div>`;
+}
+function muralDetalhe(id) {
+  const r = MUR.find(x => x.id === id);
+  if (!r)
+    return;
+  modal(`<div class="modal-head"><div><h2>${esc(r.titulo)}</h2><p>${r.meu ? "Seu relato" : "Enviado por um aluno anônimo"} · ${fDT(r.criadoEm)}</p></div><button class="icon-btn" data-a="fechar" aria-label="Fechar">${ic("x")}</button></div>
+   <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:6px">${badge(r.status)}<span class="chip">${ic(CAT_ICON[r.categoria] || "wrench")}${esc(r.categoria)}</span><span class="chip">${ic("map-pin")}${esc(r.local)}</span></div>
+   <p style="color:var(--fg-2);margin:10px 0">${esc(r.descricao)}</p>
+   ${fotosHtml(r)}
+   ${r.respostas.map(rp => `<div class="reply"><span class="ri">${ic("school")}</span><div><b>Resposta da escola</b><small>${fDT(rp.em)}</small><p>${esc(rp.texto)}</p></div></div>`).join("")}
+   <div class="modal-actions" style="justify-content:space-between;align-items:center">${r.meu ? `<span class="apoio-info">${ic("heart-handshake")}${r.apoios} apoio${r.apoios !== 1 ? "s" : ""}</span>` : `<button class="apoio ${r.apoiei ? "on" : ""}" data-a="apoiar" data-id="${r.id}" data-modal="1">${ic(r.apoiei ? "check" : "hand")}${r.apoiei ? "Você também viu" : "Eu também vi isso"}<span class="tnum">${r.apoios}</span></button>`}<button class="btn" data-a="fechar">Fechar</button></div>`, "wide");
 }
 function vMeus() {
   const F = { todos: ["Todos", "layers", () => true], analise: ["Em análise", "hourglass", r => r.status === "analise" || r.status === "recebido"], resolvido: ["Resolvidos", "check-circle-2", r => r.status === "resolvido"], nao_resolvido: ["Não resolvidos", "alert-circle", r => r.status === "nao_resolvido"] };
@@ -668,9 +706,9 @@ function vEscola() {
 const FAQ = [
   ["Como faço para enviar um relato?", "Toque em “Fazer relato”, preencha o título, a descrição, o local e a categoria. Se quiser, adicione até 5 fotos. Depois revise as informações e toque em “Enviar relato”.", "relato"],
   ["Quais tipos de problemas posso relatar?", "Qualquer problema de infraestrutura da escola: iluminação, hidráulica, parte elétrica, higiene, mobiliário, estrutura, climatização e outros. O app não serve para denúncias contra pessoas.", "tipos"],
-  ["Meu relato é anônimo?", "Por padrão, a equipe da escola não vê seu nome nos relatos, só a turma. Você pode mudar isso em Configurações › Privacidade › Mostrar meu nome nos relatos.", "privacidade"],
+  ["Meu relato é anônimo?", "No mural da escola, os outros alunos nunca veem quem enviou. Para a equipe da escola, por padrão aparece só a sua turma. Você pode mudar isso em Configurações › Privacidade › Mostrar meu nome nos relatos.", "privacidade"],
   ["Quanto tempo demora para ter uma resposta?", "Depende da equipe responsável e do tipo de problema. Cada mudança de status aparece em “Meus relatos” e no sino de notificações.", "acompanhamento"],
-  ["Posso enviar fotos?", "Você pode anexar até 5 fotos por relato (JPG, PNG ou WEBP). Evite fotografar rostos, documentos ou telas com dados pessoais.", "relato"],
+  ["Posso enviar fotos?", "Você pode anexar até 5 fotos por relato (JPG, PNG ou WEBP). As fotos aparecem no mural da escola, sem o seu nome. Evite fotografar rostos, documentos ou telas com dados pessoais.", "relato"],
   ["Como acompanho o andamento do meu relato?", "Em “Meus relatos” você vê o status de cada relato. Em “Respostas” ficam as mensagens da escola, e o sino avisa quando chega uma novidade.", "acompanhamento"],
   ["Como altero meus dados ou minha senha?", "Vá em Configurações › Minha conta › Editar dados. Para a senha, use Configurações › Minha conta › Segurança da conta.", "conta"],
   ["Esqueci minha senha, o que faço?", "Procure a secretaria ou a administração da escola. Eles podem redefinir sua senha pelo painel administrativo.", "conta"],
@@ -818,6 +856,10 @@ function modal(html, cls = "") {
 }
 function closeModal() { const m = $("#modal"); m && m.remove(); }
 document.addEventListener("keydown", e => {
+  if ((e.key === "Enter" || e.key === " ") && e.target.matches && e.target.matches(".mural-item")) {
+    e.preventDefault();
+    muralDetalhe(e.target.dataset.id);
+  }
   if (e.key === "Escape") {
     closeModal();
     if (popOpen) {
@@ -934,7 +976,7 @@ document.addEventListener("click", async (e) => {
       break;
     case "mais":
       modal(`<div class="modal-head"><div><h2>Menu</h2></div><button class="icon-btn" data-a="fechar" aria-label="Fechar">${ic("x")}</button></div><div class="menu-list">
-     ${(isAdmin() ? [["registro", "history", "Registro e backup", "Ações dos administradores e db.json"], ["configuracoes", "settings", "Minha conta", "Senha e aparência"]] : [["escola", "school", "Minha escola", escolaNome()], ["ajuda", "help-circle", "Ajuda", "Dúvidas e suporte"], ["configuracoes", "settings", "Configurações", "Conta, notificações e aparência"]]).map(m => `<button data-a="nav" data-h="${m[0]}">${ic(m[1])}<div><b>${m[2]}</b><small>${esc(m[3])}</small></div>${ic("chevron-right")}</button>`).join("")}
+     ${(isAdmin() ? [["registro", "history", "Registro e backup", "Ações dos administradores e db.json"], ["configuracoes", "settings", "Minha conta", "Senha e aparência"]] : [["estatisticas", "bar-chart-3", "Estatísticas", "Seus números"], ["escola", "school", "Minha escola", escolaNome()], ["ajuda", "help-circle", "Ajuda", "Dúvidas e suporte"], ["configuracoes", "settings", "Configurações", "Conta, notificações e aparência"]]).map(m => `<button data-a="nav" data-h="${m[0]}">${ic(m[1])}<div><b>${m[2]}</b><small>${esc(m[3])}</small></div>${ic("chevron-right")}</button>`).join("")}
      <button class="out" data-a="sair">${ic("log-out")}<div><b>Sair da conta</b></div>${ic("chevron-right")}</button></div>`);
       break;
     case "nav":
@@ -975,6 +1017,10 @@ document.addEventListener("click", async (e) => {
         toast("Não foi possível copiar. Selecione o texto e copie manualmente.", "err");
       }
       break;
+    case "mural-detalhe": muralDetalhe(id); break;
+    case "mf-status": muralFiltro.status = t.dataset.k; render(); break;
+    case "mf-ordem": muralFiltro.ordem = t.dataset.k; render(); break;
+    case "apoiar": acao(async () => { const r = (await api("POST", `/api/relatos/${id}/apoiar`)).relato; const i = MUR.findIndex(x => x.id === id); if (i >= 0) MUR[i] = r; if (t.dataset.modal) muralDetalhe(id); render(); }); break;
     case "detalhe":
       openDetalhe(id);
       break;
@@ -1060,7 +1106,7 @@ document.addEventListener("click", async (e) => {
       modal(`<div class="modal-head"><div><h2>Termos de uso</h2></div><button class="icon-btn" data-a="fechar" aria-label="Fechar">${ic("x")}</button></div><div class="terms">${TERMOS}</div>`, "wide");
       break;
     case "ver-privacidade":
-      modal(`<div class="modal-head"><div><h2>Política de privacidade</h2><p>Como o Estudantes S.O.S. trata os seus dados.</p></div><button class="icon-btn" data-a="fechar" aria-label="Fechar">${ic("x")}</button></div><div class="terms"><p>Coletamos apenas o necessário para o sistema funcionar: dados de cadastro, a escola vinculada, o conteúdo e as fotos dos relatos, datas de atividade e informações técnicas de segurança.</p><p>As senhas são guardadas com criptografia (scrypt) e nunca ficam visíveis, nem para a administração. Do CPF guardamos só uma versão criptografada, usada para impedir contas duplicadas, e os dígitos do meio.</p><p>Os relatos e as fotos só são vistos por você e pela administração da escola. Seu nome só aparece para a escola se você permitir em Configurações › Privacidade.</p><p>Seus dados pessoais não são divulgados publicamente. O tratamento segue a LGPD (Lei nº 13.709/2018) e considera o melhor interesse de crianças e adolescentes. Você pode baixar ou excluir seus dados a qualquer momento em Configurações.</p></div>`, "wide");
+      modal(`<div class="modal-head"><div><h2>Política de privacidade</h2><p>Como o Estudantes S.O.S. trata os seus dados.</p></div><button class="icon-btn" data-a="fechar" aria-label="Fechar">${ic("x")}</button></div><div class="terms"><p>Coletamos apenas o necessário para o sistema funcionar: dados de cadastro, a escola vinculada, o conteúdo e as fotos dos relatos, datas de atividade e informações técnicas de segurança.</p><p>As senhas são guardadas com criptografia (scrypt) e nunca ficam visíveis, nem para a administração. Do CPF guardamos só uma versão criptografada, usada para impedir contas duplicadas, e os dígitos do meio.</p><p>Os relatos e as fotos aparecem no mural da escola para os alunos cadastrados, sempre sem o nome de quem enviou. A administração vê o relato completo; seu nome só aparece para ela se você permitir em Configurações › Privacidade.</p><p>Seus dados pessoais não são divulgados publicamente. O tratamento segue a LGPD (Lei nº 13.709/2018) e considera o melhor interesse de crianças e adolescentes. Você pode baixar ou excluir seus dados a qualquer momento em Configurações.</p></div>`, "wide");
       break;
     case "a-detalhe":
       adminDetalhe(id);
@@ -1144,6 +1190,10 @@ document.addEventListener("change", e => {
     aFiltro.local = e.target.value;
     render();
   }
+  if (e.target.id === "mf-local") {
+    muralFiltro.local = e.target.value;
+    render();
+  }
 });
 function refocus(id, val) {
   const pos = val.length; render(); const b = $("#" + id); if (b) {
@@ -1174,6 +1224,10 @@ document.addEventListener("input", e => {
   if (id === "af-q") {
     aFiltro.q = e.target.value;
     refocus(id, aFiltro.q);
+  }
+  if (id === "mf-q") {
+    muralFiltro.q = e.target.value;
+    refocus(id, muralFiltro.q);
   }
   if (id === "au-q") {
     aUsFiltro = e.target.value;

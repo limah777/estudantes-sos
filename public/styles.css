@@ -614,3 +614,15 @@ img{max-width:100%}
 .lp-stage.parado .lp-float,.lp-stage.parado .lp-floor{animation:none}
 @media (max-width:980px){.lp-stage{width:min(330px,82%)}.lp-chip-a{right:-8%}.lp-chip-b{left:-12%}.lp-chip-c{right:-6%}}
 @media (max-width:480px){.lp-chip-b{display:none}.lp-chip-a{top:4%}.lp-chip{padding:8px 10px;gap:8px}.lp-chip>svg{width:26px;height:26px}.lp-chip b{font-size:.76rem}.lp-chip-b{left:-6%}.lp-chip-a,.lp-chip-c{right:-4%}}
+
+.mural-item{cursor:pointer}
+.mural-item:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+.mine{display:inline-flex;align-items:center;gap:4px;color:var(--acc);font-weight:700}
+.apoio-row{margin-top:12px;display:flex;align-items:center;gap:10px}
+.apoio{display:inline-flex;align-items:center;gap:8px;padding:8px 14px;border-radius:999px;border:1px solid var(--line-2);background:var(--panel);color:var(--fg);font-weight:700;font-size:.86rem;transition:all .2s}
+.apoio:hover{border-color:var(--acc)}
+.apoio span{padding:1px 8px;border-radius:999px;background:var(--muted-soft);font-size:.8rem}
+.apoio.on{border-color:var(--acc);background:var(--acc-soft);color:var(--fg);box-shadow:0 0 18px -6px var(--acc-glow)}
+.apoio.on span{background:var(--acc);color:#fff}
+.apoio-info{display:inline-flex;align-items:center;gap:8px;color:var(--fg-2);font-size:.86rem;font-weight:600}
+.seg{flex:none}
