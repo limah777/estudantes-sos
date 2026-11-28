@@ -1,26 +1,21 @@
-/* Estudantes S.O.S. — aplicação do aluno e painel administrativo.
-   Todos os dados vêm da API do servidor (que grava em data/db.json). */
 "use strict";
 const LOGO = "img/logo.webp", ICON = "img/icon.webp";
 const CAT_ICON = { "Iluminação": "lightbulb", "Hidráulica": "droplets", "Elétrica": "zap", "Higiene": "sparkles", "Mobiliário": "armchair", "Estrutura": "building-2", "Climatização": "thermometer", "Outros": "more-horizontal" };
 const ST = { recebido: { l: "Recebido", i: "inbox" }, analise: { l: "Em análise", i: "hourglass" }, resolvido: { l: "Resolvido", i: "check-circle-2" }, nao_resolvido: { l: "Não resolvido", i: "alert-circle" } };
 const BLOCO_ICON = { "Bloco A": "building", "Bloco B": "building-2", "Salas de aula": "presentation", "Banheiros": "bath", "Área externa": "trees", "Outros": "layout-grid" };
-
-/* ---------- estado ---------- */
 let CFG = { escola: {}, locais: [], categorias: [], temAdmin: true };
-let ME = null;            // usuário logado
-let REL = [];             // relatos do aluno
-let NOT = [];             // notificações
-let ESC = null;           // resumo da escola
-let SUP = [];             // mensagens de suporte do aluno
-let AREL = [], AUS = [], AMSG = [], AAUD = []; // dados do admin
+let PUB = null;
+let ME = null;
+let REL = [];
+let NOT = [];
+let ESC = null;
+let SUP = [];
+let AREL = [], AUS = [], AMSG = [], AAUD = [];
 let carregando = true;
 let draft = { titulo: "", descricao: "", local: "", categoria: "", fotos: [] }, step = 1, lastSent = null, enviando = false;
 let regDraft = { nome: "", cpf: "", ra: "", aceite: false }, termsFrom = "boas-vindas";
 let filtroRel = "todos", filtroResp = "todas", popOpen = false, faqQ = "", faqTopic = "";
 let aFiltro = { status: "todos", cat: "", local: "", q: "" }, aUsFiltro = "";
-
-/* ---------- utilidades ---------- */
 const $ = (s, el = document) => el.querySelector(s);
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const ic = (n, cls = "") => `<i data-lucide="${n}" class="${cls}"></i>`;
@@ -35,81 +30,173 @@ const escolaNome = () => CFG.escola.nome || "Minha escola";
 const sorted = l => [...l].sort((a, b) => b.criadoEm.localeCompare(a.criadoEm));
 const unread = () => REL.filter(r => !r.lidoPeloAluno).length;
 const fotoUrl = f => (window.SOS_FOTO ? window.SOS_FOTO(f) : "/uploads/" + encodeURIComponent(f));
-// Baixa um arquivo JSON gerado na página (window.SOS_DOWNLOAD permite trocar o método na versão de demonstração).
 async function baixarJSON(nome, dados) {
   const texto = JSON.stringify(dados, null, 2);
-  if (window.SOS_DOWNLOAD) return window.SOS_DOWNLOAD(nome, texto);
-  const url = URL.createObjectURL(new Blob([texto], { type: "application/json" })); const l = document.createElement("a"); l.href = url; l.download = nome; document.body.appendChild(l); l.click(); l.remove(); setTimeout(() => URL.revokeObjectURL(url), 2000);
+  if (window.SOS_DOWNLOAD)
+    return window.SOS_DOWNLOAD(nome, texto);
+  const url = URL.createObjectURL(new Blob([texto], { type: "application/json" }));
+  const l = document.createElement("a");
+  l.href = url;
+  l.download = nome;
+  document.body.appendChild(l);
+  l.click();
+  l.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 2000);
 }
 function counts(list) { const c = { total: list.length, analise: 0, resolvido: 0, nao_resolvido: 0, recebido: 0 }; list.forEach(r => c[r.status]++); c.pendente = c.recebido; c.analise += c.recebido; return c; }
 function toast(msg, type = "ok") { const t = document.createElement("div"); t.className = "toast " + type; t.innerHTML = ic(type === "err" ? "alert-circle" : type === "info" ? "info" : "check-circle-2") + `<div>${msg}</div>`; $("#toasts").appendChild(t); icons(); setTimeout(() => t.remove(), 4200); }
-function icons() { try { lucide.createIcons(); } catch (e) { } }
-function tema() { try { return JSON.parse(localStorage.getItem("sos-tema") || "{}"); } catch { return {}; } }
+function icons() {
+  try {
+    lucide.createIcons();
+  }
+  catch (e) { }
+}
+function tema() {
+  try {
+    return JSON.parse(localStorage.getItem("sos-tema") || "{}");
+  }
+  catch {
+    return {};
+  }
+}
 function applyPrefs() {
   const p = Object.assign({ accent: "red", mode: "dark", fs: 1 }, tema(), ME && ME.prefs ? pick(ME.prefs, ["accent", "mode", "fs"]) : {});
-  const r = document.documentElement; r.dataset.accent = p.accent;
-  let m = p.mode; if (m === "auto") m = matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark";
-  r.dataset.mode = m; r.style.setProperty("--fs", p.fs || 1);
+  const r = document.documentElement;
+  r.dataset.accent = p.accent;
+  let m = p.mode;
+  if (m === "auto")
+    m = matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark";
+  r.dataset.mode = m;
+  r.style.setProperty("--fs", p.fs || 1);
 }
-const pick = (o, ks) => { const r = {}; ks.forEach(k => { if (o[k] !== undefined) r[k] = o[k]; }); return r; };
+const pick = (o, ks) => {
+  const r = {}; ks.forEach(k => {
+    if (o[k] !== undefined)
+      r[k] = o[k];
+  }); return r;
+};
 matchMedia("(prefers-color-scheme: light)").addEventListener?.("change", applyPrefs);
-
-/* ---------- API ---------- */
 async function api(method, url, body) {
   const opt = { method, headers: {}, credentials: "same-origin" };
-  if (body !== undefined || method !== "GET") { opt.headers["Content-Type"] = "application/json"; opt.body = JSON.stringify(body || {}); }
+  if (body !== undefined || method !== "GET") {
+    opt.headers["Content-Type"] = "application/json";
+    opt.body = JSON.stringify(body || {});
+  }
   let res;
-  try { res = await fetch(url, opt); } catch { throw new Error("Sem conexão com o servidor. Verifique sua internet e tente de novo."); }
+  try {
+    res = await fetch(url, opt);
+  }
+  catch {
+    throw new Error("Sem conexão com o servidor. Verifique sua internet e tente de novo.");
+  }
   const data = await res.json().catch(() => ({}));
-  if (res.status === 401 && ME && !url.endsWith("/login")) { ME = null; go("entrar"); throw new Error(data.erro || "Sua sessão terminou. Entre novamente."); }
-  if (res.status === 413) throw new Error("As fotos ficaram grandes demais para enviar. Tente com menos fotos.");
-  if (!res.ok) throw new Error(data.erro || "Algo deu errado. Tente de novo.");
+  if (res.status === 401 && ME && !url.endsWith("/login")) {
+    ME = null;
+    go("entrar");
+    throw new Error(data.erro || "Sua sessão terminou. Entre novamente.");
+  }
+  if (res.status === 413)
+    throw new Error("As fotos ficaram grandes demais para enviar. Tente com menos fotos.");
+  if (!res.ok)
+    throw new Error(data.erro || "Algo deu errado. Tente de novo.");
   return data;
 }
 async function carregarAluno() {
   const [r, n, e, s] = await Promise.all([api("GET", "/api/relatos"), api("GET", "/api/notificacoes"), api("GET", "/api/escola"), api("GET", "/api/suporte")]);
-  REL = r.relatos; NOT = n.notificacoes; ESC = e.resumo; CFG.escola = e.escola; SUP = s.mensagens;
+  REL = r.relatos;
+  NOT = n.notificacoes;
+  ESC = e.resumo;
+  CFG.escola = e.escola;
+  SUP = s.mensagens;
 }
 async function carregarAdmin() {
   const [r, u, m, a, e] = await Promise.all([api("GET", "/api/admin/relatos"), api("GET", "/api/admin/usuarios"), api("GET", "/api/admin/mensagens"), api("GET", "/api/admin/auditoria"), api("GET", "/api/escola")]);
-  AREL = r.relatos; AUS = u.usuarios; AMSG = m.mensagens; AAUD = a.auditoria; ESC = e.resumo; CFG.escola = e.escola;
+  AREL = r.relatos;
+  AUS = u.usuarios;
+  AMSG = m.mensagens;
+  AAUD = a.auditoria;
+  ESC = e.resumo;
+  CFG.escola = e.escola;
 }
-async function recarregar() { if (!ME) return; try { isAdmin() ? await carregarAdmin() : await carregarAluno(); } catch (e) { } }
+async function carregarPublico() {
+  try {
+    PUB = await api("GET", "/api/publico");
+  }
+  catch {
+    PUB = null;
+  }
+}
+async function recarregar() {
+  if (!ME)
+    return; try {
+      isAdmin() ? await carregarAdmin() : await carregarAluno();
+    }
+  catch (e) { }
+}
 async function boot() {
-  applyPrefs(); render();
-  try { CFG = Object.assign(CFG, await api("GET", "/api/config")); } catch (e) { toast(e.message, "err"); }
-  try { ME = (await api("GET", "/api/me")).usuario; } catch { ME = null; }
-  if (ME) await recarregar();
-  carregando = false; render();
-  // atualiza sozinho a cada 30 segundos (novas respostas, novos relatos)
-  setInterval(async () => { if (!ME || document.hidden || $("#modal")) return; const antes = isAdmin() ? AREL.length : unread(); await recarregar(); const depois = isAdmin() ? AREL.length : unread(); if (depois > antes) toast(isAdmin() ? "Chegou um novo relato." : "Você tem uma nova atualização nos seus relatos.", "info"); render(); }, 30000);
+  applyPrefs();
+  render();
+  try {
+    CFG = Object.assign(CFG, await api("GET", "/api/config"));
+  }
+  catch (e) {
+    toast(e.message, "err");
+  }
+  try {
+    ME = (await api("GET", "/api/me")).usuario;
+  }
+  catch {
+    ME = null;
+  }
+  if (ME)
+    await recarregar();
+  else
+    await carregarPublico();
+  carregando = false;
+  render();
+  setInterval(async () => {
+    if (!ME || document.hidden || $("#modal"))
+      return; const antes = isAdmin() ? AREL.length : unread(); await recarregar(); const depois = isAdmin() ? AREL.length : unread(); if (depois > antes)
+      toast(isAdmin() ? "Chegou um novo relato." : "Você tem uma nova atualização nos seus relatos.", "info"); render();
+  }, 30000);
 }
-
-/* ---------- rotas ---------- */
-const AUTH = ["boas-vindas", "entrar", "cadastro", "termos"];
+const AUTH = ["site", "boas-vindas", "entrar", "cadastro", "termos"];
 const ALUNO = ["inicio", "novo-relato", "meus-relatos", "respostas", "estatisticas", "escola", "ajuda", "configuracoes"];
 const ADMIN = ["painel", "admin-relatos", "usuarios", "mensagens", "dados-escola", "registro", "configuracoes"];
-function go(h) { if (location.hash === "#" + h) render(); else location.hash = h; }
+function go(h) {
+  if (location.hash === "#" + h)
+    render();
+  else
+    location.hash = h;
+}
 function route() {
   let h = location.hash.slice(1) || "";
-  if (!ME) return AUTH.includes(h) ? h : "boas-vindas";
-  if (h === "termos") return h;
+  if (!ME)
+    return AUTH.includes(h) ? h : "site";
+  if (h === "termos")
+    return h;
   const ok = isAdmin() ? ADMIN : ALUNO;
   return ok.includes(h) ? h : ok[0];
 }
 window.addEventListener("hashchange", () => { popOpen = false; render(); window.scrollTo(0, 0); });
-
 function render() {
   applyPrefs();
-  if (carregando) { $("#root").innerHTML = `<div class="auth"><div class="auth-card"><img class="auth-logo" src="${LOGO}" alt="Estudantes S.O.S."><p class="auth-sub">Carregando…</p></div></div>`; return; }
+  if (carregando) {
+    $("#root").innerHTML = `<div class="auth"><div class="auth-card"><img class="auth-logo" src="${LOGO}" alt="Estudantes S.O.S."><p class="auth-sub">Carregando…</p></div></div>`;
+    return;
+  }
   const h = route();
-  const V = { "boas-vindas": vWelcome, "entrar": vLogin, "cadastro": vRegister, "termos": vTerms, "inicio": vHome, "novo-relato": vNovo, "meus-relatos": vMeus, "respostas": vRespostas, "estatisticas": vStats, "escola": vEscola, "ajuda": vAjuda, "configuracoes": vConfig, "painel": vPainel, "admin-relatos": vAdminRelatos, "usuarios": vUsuarios, "mensagens": vMensagens, "dados-escola": vDadosEscola, "registro": vRegistro };
+  const V = { "site": vSite, "boas-vindas": vWelcome, "entrar": vLogin, "cadastro": vRegister, "termos": vTerms, "inicio": vHome, "novo-relato": vNovo, "meus-relatos": vMeus, "respostas": vRespostas, "estatisticas": vStats, "escola": vEscola, "ajuda": vAjuda, "configuracoes": vConfig, "painel": vPainel, "admin-relatos": vAdminRelatos, "usuarios": vUsuarios, "mensagens": vMensagens, "dados-escola": vDadosEscola, "registro": vRegistro };
   const fn = V[h];
-  if (!ME || h === "termos") $("#root").innerHTML = `<div class="auth">${fn()}</div>`;
-  else $("#root").innerHTML = shell(h, fn());
-  icons(); after();
+  if (h === "site")
+    $("#root").innerHTML = fn();
+  else if (!ME || h === "termos")
+    $("#root").innerHTML = `<div class="auth">${fn()}</div>`;
+  else
+    $("#root").innerHTML = shell(h, fn());
+  icons();
+  after();
 }
-
 function shell(h, content) {
   const u = isAdmin() ? AREL.filter(r => r.status === "recebido").length : unread();
   const link = ([id, i, l, n]) => `<a href="#${id}" class="${h === id ? "on" : ""}" title="${l}">${ic(i)}<span class="lbl">${l}</span>${n ? `<span class="badge count">${n}</span><span class="nb"></span>` : ""}</a>`;
@@ -154,8 +241,188 @@ function pageHead(t, em, desc, icon, back = true, acao = "") {
   <div class="ph"><div><div class="ph-rule"></div><h1>${t}<em>${em}</em></h1><p>${desc}</p></div>${acao || `<div class="ph-icon">${ic(icon)}</div>`}</div>`;
 }
 const empty = (icon, titulo, texto, botao = "") => `<div class="empty">${ic(icon)}<b>${titulo}</b><span>${texto}</span>${botao}</div>`;
+function vSite() {
+  const e = (PUB && PUB.escola) || CFG.escola || {};
+  const n = PUB || { relatos: 0, resolvidos: 0, emAnalise: 0, alunos: 0 };
+  const cats = [["Iluminação", "Lâmpadas queimadas, salas escuras"], ["Hidráulica", "Bebedouros, pias e vazamentos"], ["Elétrica", "Tomadas soltas, fios expostos"], ["Higiene", "Banheiros sem papel ou sabonete"], ["Mobiliário", "Carteiras e cadeiras quebradas"], ["Estrutura", "Rachaduras, portas, quadra"], ["Climatização", "Ventiladores e salas quentes"], ["Outros", "O que mais atrapalhar seus estudos"]];
+  const faq = [
+    ["Preciso pagar ou instalar alguma coisa?", "Não. O Estudantes S.O.S. funciona no navegador do celular ou do computador. É só criar a conta com seu RA."],
+    ["A escola vê meu nome?", "Só se você permitir. Por padrão, a equipe vê apenas sua turma. Você muda isso em Configurações › Privacidade."],
+    ["Quem responde os relatos?", "A equipe responsável da escola, pelo painel administrativo. Cada resposta e mudança de status chega para você como notificação."],
+    ["Posso relatar uma emergência?", "Não. Em situações de risco à vida, à saúde ou à segurança, procure na hora um responsável da escola ou o serviço de emergência."]
+  ];
+  const nav = [["como-funciona", "Como funciona"], ["o-que-relatar", "O que relatar"], ["para-escola", "Para a escola"], ["duvidas", "Dúvidas"]];
+  return `<div class="lp">
+  <header class="lp-top"><div class="lp-in lp-bar">
+    <button class="lp-brand" data-a="rolar" data-to="topo" aria-label="Início"><img src="${LOGO}" alt="Estudantes S.O.S."></button>
+    <nav class="lp-nav" id="lp-menu">${nav.map(([id, l]) => `<button data-a="rolar" data-to="${id}">${l}</button>`).join("")}
+      <span class="lp-nav-ctas"><button class="btn ghost" onclick="go('entrar')">Entrar</button><button class="btn primary" onclick="go('cadastro')">Criar conta</button></span></nav>
+    <button class="icon-btn lp-burger" data-a="lp-menu" aria-label="Abrir menu">${ic("menu")}</button>
+  </div></header>
 
-/* ---------- telas de acesso ---------- */
+  <section class="lp-hero" id="topo"><div class="lp-in lp-hero-grid">
+    <div class="lp-hero-txt">
+      ${e.nome ? `<span class="lp-school">${ic("school")}${esc(e.nome)}${e.campus ? " · " + esc(e.campus) : ""}</span>` : ""}
+      <h1>Viu algo quebrado na escola? <span>Relate em um minuto.</span></h1>
+      <p>Lâmpada queimada, bebedouro sem água, carteira quebrada. Com o Estudantes S.O.S. você avisa a equipe da escola com foto e acompanha cada passo até o problema ser resolvido.</p>
+      <div class="lp-ctas"><button class="btn primary lp-big" onclick="go('cadastro')">${ic("file-plus-2")} Criar minha conta</button><button class="btn lp-big" onclick="go('entrar')">${ic("log-in")} Já tenho conta</button></div>
+      <ul class="lp-checks"><li>${ic("check")}Grátis</li><li>${ic("check")}Funciona no celular</li><li>${ic("check")}Seu nome fica protegido</li></ul>
+    </div>
+    <div class="lp-stage" id="lp-stage" aria-hidden="true">
+      <div class="lp-float">
+        <div class="lp-3d" id="lp-3d" data-s="3">
+          <div class="lp-phone">
+            <div class="lp-notch"></div>
+            <div class="lp-screen">
+              <div class="lp-screen-top"><img src="${ICON}" alt=""><span>Meus relatos</span><span class="lp-bell">${ic("bell")}<i></i></span></div>
+              <div class="lp-card">
+                <div class="lp-card-h"><span class="rtitle">${ic("droplets")}Bebedouro sem água</span>
+                  <span class="lp-badges"><span class="badge st-recebido b0">${ic("inbox")}Enviado</span><span class="badge st-analise b1">${ic("hourglass")}Em análise</span><span class="badge st-resolvido b2">${ic("check-circle-2")}Resolvido</span></span></div>
+                <p class="meta">${ic("map-pin")} Bloco B · protocolo #ES0412</p>
+                <div class="lp-photo">${ic("image")}<span>2 fotos anexadas</span></div>
+                <div class="lp-steps">
+                  <div class="k1"><span>${ic("send")}</span><b>Relato enviado</b><small>seg, 07:42</small></div>
+                  <div class="k2"><span>${ic("hourglass")}</span><b>Em análise</b><small>seg, 10:15</small></div>
+                  <div class="k3"><span>${ic("check-circle-2")}</span><b>Resolvido</b><small>ter, 09:03</small></div>
+                </div>
+                <div class="reply lp-reply"><span class="ri">${ic("school")}</span><div><b>Resposta da escola</b><p>O bebedouro foi consertado. Obrigado por avisar!</p></div></div>
+              </div>
+            </div>
+            <div class="lp-glare"></div>
+          </div>
+          <div class="lp-chip lp-chip-a">${ic("bell-ring")}<div><b>A escola respondeu</b><small>agora</small></div></div>
+          <div class="lp-chip lp-chip-b">${ic("camera")}<div><b>Foto anexada</b><small>Bloco B</small></div></div>
+          <div class="lp-chip lp-chip-c">${ic("check-circle-2")}<div><b>Resolvido em 1 dia</b><small>protocolo #ES0412</small></div></div>
+        </div>
+      </div>
+      <div class="lp-floor"></div>
+      <p class="lp-exemplo">Exemplo de como um relato aparece no app</p>
+    </div>
+  </div></section>
+
+  ${n.relatos ? `<section class="lp-num"><div class="lp-in lp-num-grid">
+    <div><b class="tnum">${n.relatos}</b><span>relato${n.relatos !== 1 ? "s" : ""} enviado${n.relatos !== 1 ? "s" : ""}</span></div>
+    <div><b class="tnum c-ok">${n.resolvidos}</b><span>problema${n.resolvidos !== 1 ? "s" : ""} resolvido${n.resolvidos !== 1 ? "s" : ""}</span></div>
+    <div><b class="tnum c-info">${n.emAnalise}</b><span>em análise agora</span></div>
+    <div><b class="tnum">${n.alunos}</b><span>aluno${n.alunos !== 1 ? "s" : ""} participando</span></div>
+  </div><p class="lp-in lp-num-note">Números reais da ${esc(e.nome || "escola")}, atualizados a cada relato.</p></section>` : ""}
+
+  <section class="lp-sec" id="como-funciona"><div class="lp-in">
+    <h2>Do problema à solução, em três passos</h2>
+    <p class="lp-lead">Você relata, a escola responde e tudo fica registrado. Nada se perde num recado de corredor.</p>
+    <ol class="lp-flow">
+      <li><span class="lp-flow-n">1</span>${ic("camera")}<h3>Relate</h3><p>Diga o que aconteceu, escolha o local e a categoria e anexe até 5 fotos.</p></li>
+      <li><span class="lp-flow-n">2</span>${ic("hourglass")}<h3>A escola analisa</h3><p>A equipe recebe na hora, com protocolo, e muda o status conforme avança.</p></li>
+      <li><span class="lp-flow-n">3</span>${ic("bell-ring")}<h3>Acompanhe</h3><p>Cada resposta e cada mudança chegam como notificação até o problema ser resolvido.</p></li>
+    </ol>
+  </div></section>
+
+  <section class="lp-sec lp-alt" id="o-que-relatar"><div class="lp-in">
+    <h2>O que você pode relatar</h2>
+    <p class="lp-lead">Tudo que é da estrutura da escola e atrapalha o dia a dia.</p>
+    <div class="lp-cats">${cats.map(([c, d]) => `<div class="lp-cat">${ic(CAT_ICON[c])}<b>${c}</b><small>${d}</small></div>`).join("")}</div>
+  </div></section>
+
+  <section class="lp-sec" id="para-escola"><div class="lp-in lp-two">
+    <div class="lp-side">
+      <h2>Para os alunos</h2>
+      <ul class="lp-list">
+        <li>${ic("file-plus-2")}<div><b>Relato com foto e protocolo</b><span>Cada relato ganha um número para acompanhar.</span></div></li>
+        <li>${ic("bell")}<div><b>Notificações</b><span>Você sabe quando a escola responder ou mudar o status.</span></div></li>
+        <li>${ic("bar-chart-3")}<div><b>Seus números</b><span>Veja quantos relatos já foram resolvidos.</span></div></li>
+        <li>${ic("eye-off")}<div><b>Privacidade</b><span>Seu nome só aparece para a escola se você quiser.</span></div></li>
+      </ul>
+    </div>
+    <div class="lp-side lp-side-adm">
+      <h2>Para a escola</h2>
+      <ul class="lp-list">
+        <li>${ic("layout-dashboard")}<div><b>Painel administrativo</b><span>Todos os relatos em um lugar, com filtros por status, local e categoria.</span></div></li>
+        <li>${ic("check-circle-2")}<div><b>Marcar como resolvido</b><span>Responda o aluno e atualize o status em um clique.</span></div></li>
+        <li>${ic("users")}<div><b>Gestão de usuários</b><span>Suspenda contas, redefina senhas e crie outros administradores.</span></div></li>
+        <li>${ic("database")}<div><b>Histórico e backup</b><span>Registro de cada ação e cópia completa do banco em JSON.</span></div></li>
+      </ul>
+    </div>
+  </div></section>
+
+  <section class="lp-sec lp-alt"><div class="lp-in lp-safe">
+    <div class="ph-icon">${ic("shield-check")}</div>
+    <div><h2>Seus dados protegidos</h2>
+    <p class="lp-lead">Senhas criptografadas, CPF nunca guardado por inteiro e fotos que só você e a equipe da escola conseguem abrir. O tratamento dos dados segue a LGPD.</p>
+    <button class="link-btn" style="padding-left:0" data-a="termos-from" data-from="site">Ler os termos de uso</button></div>
+  </div></section>
+
+  <section class="lp-sec" id="duvidas"><div class="lp-in lp-narrow">
+    <h2>Dúvidas frequentes</h2>
+    <div class="faq">${faq.map(f => `<details><summary>${f[0]}${ic("chevron-down")}</summary><p>${f[1]}</p></details>`).join("")}</div>
+  </div></section>
+
+  <section class="lp-final"><div class="lp-in">
+    <h2>Sua escola melhora quando alguém avisa.</h2>
+    <p>Crie sua conta com o RA e faça o primeiro relato agora.</p>
+    <div class="lp-ctas lp-center"><button class="btn primary lp-big" onclick="go('cadastro')">${ic("user-plus")} Criar minha conta</button><button class="btn lp-big" onclick="go('entrar')">Entrar</button></div>
+  </div></section>
+
+  <footer class="lp-foot"><div class="lp-in lp-foot-in">
+    <img src="${LOGO}" alt="Estudantes S.O.S.">
+    <p>${e.nome ? esc(e.nome) + (e.cidade ? " · " + esc(e.cidade) : "") + "<br>" : ""}O Estudantes S.O.S. não é um serviço de emergência. Em caso de risco, procure um responsável da escola.</p>
+    <button class="link-btn" data-a="termos-from" data-from="site">Termos de uso</button>
+  </div></footer>
+  </div>`;
+}
+let celular = null;
+function iniciarCelular() {
+  if (celular) {
+    celular.parar();
+    celular = null;
+  }
+  const palco = $("#lp-stage"), obj = $("#lp-3d");
+  if (!palco || !obj)
+    return;
+  const calmo = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  let alvoX = -8, alvoY = 18, x = -30, y = 40, gx = 50, gy = 30, quadro = 0, vivo = true, mouse = false, etapa = 0, timer = 0;
+  const hero = palco.closest(".lp-hero") || document;
+  const mover = e => {
+    const r = palco.getBoundingClientRect();
+    const dx = (e.clientX - (r.left + r.width / 2)) / (window.innerWidth / 2);
+    const dy = (e.clientY - (r.top + r.height / 2)) / (window.innerHeight / 2);
+    alvoY = Math.max(-1, Math.min(1, dx)) * 24;
+    alvoX = Math.max(-1, Math.min(1, dy)) * -16;
+    gx = 50 + dx * 40;
+    gy = 30 + dy * 40;
+    mouse = true;
+  };
+  const sair = () => { mouse = false; };
+  const passo = t => {
+    if (!vivo)
+      return;
+    if (!mouse) {
+      alvoY = 16 + Math.sin(t / 1600) * 10;
+      alvoX = -6 + Math.cos(t / 2100) * 5;
+    }
+    const rolagem = Math.min(1, window.scrollY / 600);
+    x += (alvoX - x) * 0.08;
+    y += (alvoY - y) * 0.08;
+    obj.style.setProperty("--rx", (x + rolagem * 18).toFixed(2) + "deg");
+    obj.style.setProperty("--ry", (y - rolagem * 26).toFixed(2) + "deg");
+    obj.style.setProperty("--gx", gx.toFixed(1) + "%");
+    obj.style.setProperty("--gy", gy.toFixed(1) + "%");
+    quadro = requestAnimationFrame(passo);
+  };
+  const etapas = [[0, 1400], [1, 1800], [3, 3400]];
+  const ciclo = () => { etapa = (etapa + 1) % etapas.length; obj.dataset.s = etapas[etapa][0]; timer = setTimeout(ciclo, etapas[etapa][1]); };
+  if (!calmo) {
+    hero.addEventListener("pointermove", mover);
+    hero.addEventListener("pointerleave", sair);
+    quadro = requestAnimationFrame(passo);
+    obj.dataset.s = 0;
+    timer = setTimeout(ciclo, 1400);
+    requestAnimationFrame(() => palco.classList.add("pronto"));
+  }
+  else {
+    palco.classList.add("pronto", "parado");
+  }
+  celular = { parar() { vivo = false; cancelAnimationFrame(quadro); clearTimeout(timer); hero.removeEventListener("pointermove", mover); hero.removeEventListener("pointerleave", sair); } };
+}
 function vWelcome() {
   return `<div class="auth-card">
   <img class="auth-logo" src="${LOGO}" alt="Estudantes S.O.S.">
@@ -164,6 +431,7 @@ function vWelcome() {
   <span class="or">OU</span>
   <button class="pill-btn white" onclick="go('cadastro')">REGISTRA-SE</button>
   <button class="link-btn" data-a="termos-from" data-from="boas-vindas">Termos de serviços/usos</button>
+  <button class="link-btn" onclick="go('site')">${ic("arrow-left")} Conhecer o projeto</button>
   ${CFG.temAdmin ? "" : `<p class="demo-note">Nenhum administrador cadastrado ainda. Veja no README como criar o primeiro.</p>`}</div>`;
 }
 function vLogin() {
@@ -177,7 +445,7 @@ function vLogin() {
    <button class="btn primary block" type="submit">${ic("log-in")} Entrar</button>
   </form>
   <div style="display:flex;justify-content:space-between;width:100%;flex-wrap:wrap;gap:6px">
-   <button class="link-btn" onclick="go('boas-vindas')">Voltar</button>
+   <button class="link-btn" onclick="go('site')">Voltar</button>
    <button class="link-btn" data-a="esqueci">Esqueci minha senha</button>
    <button class="link-btn" onclick="go('cadastro')">Criar conta</button></div>
   <p class="demo-note">Administradores entram por aqui com o login e a senha de administrador.</p>
@@ -221,8 +489,6 @@ function vTerms() {
   ${ME ? "" : `<label class="check" style="font-weight:700;color:var(--fg);font-size:1rem"><input type="checkbox" id="t-aceite" ${regDraft.aceite ? "checked" : ""}> Li e aceito os termos de uso</label>`}
   <div style="display:flex;gap:10px;flex-wrap:wrap"><button class="btn" data-a="termos-voltar">${ic("chevron-left")} Voltar</button>${!ME && termsFrom === "cadastro" ? `<button class="btn primary" data-a="termos-ok">Continuar cadastro</button>` : ""}</div></div>`;
 }
-
-/* ---------- início (aluno) ---------- */
 function vHome() {
   const resp = REL.filter(r => r.respostas.length).sort((a, b) => b.atualizadoEm.localeCompare(a.atualizadoEm)).slice(0, 3);
   const c = counts(REL);
@@ -238,15 +504,15 @@ function vHome() {
     <button class="btn block" style="margin-top:14px" onclick="go('estatisticas')">${ic("bar-chart-3")} Ver estatísticas</button></section>
   </div>`;
 }
-
-/* ---------- fazer relato ---------- */
 function stepper() {
   const s = [["Informar", "Descreva o problema"], ["Revisar", "Confira as informações"], ["Enviado", "Seu relato será analisado"]];
   return `<div class="stepper">${s.map((x, i) => `<div class="step ${i + 1 === step ? "on" : i + 1 < step ? "done" : ""}"><span class="n">${i + 1 < step ? ic("check") : i + 1}</span><b>${x[0]}</b><small>${x[1]}</small></div>`).join("")}</div>`;
 }
 function vNovo() {
-  if (ME.bloqueado) return pageHead("Fazer um ", "relato", "", "file-plus-2") + empty("lock", "Sua conta está suspensa.", "Procure a secretaria da escola.");
-  if (step === 1) return pageHead("Fazer um ", "relato", "Descreva o problema que identificou na sua escola de forma rápida e segura.", "file-plus-2") + stepper() + `
+  if (ME.bloqueado)
+    return pageHead("Fazer um ", "relato", "", "file-plus-2") + empty("lock", "Sua conta está suspensa.", "Procure a secretaria da escola.");
+  if (step === 1)
+    return pageHead("Fazer um ", "relato", "Descreva o problema que identificou na sua escola de forma rápida e segura.", "file-plus-2") + stepper() + `
   <form class="panel stack" id="f-relato" novalidate style="gap:16px">
    <div class="field"><label for="d-titulo">Título do relato <span class="req">*</span></label><input class="input" id="d-titulo" maxlength="100" placeholder="Ex.: Problema na iluminação da sala 12" value="${esc(draft.titulo)}"><span class="counter tnum" id="c-titulo">${draft.titulo.length}/100</span></div>
    <div class="field"><label for="d-descricao">Descrição do problema <span class="req">*</span></label><textarea class="textarea" id="d-descricao" maxlength="500" placeholder="Descreva o que está acontecendo, onde é e, se possível, quando começou.">${esc(draft.descricao)}</textarea><span class="counter tnum" id="c-descricao">${draft.descricao.length}/500</span></div>
@@ -261,7 +527,8 @@ function vNovo() {
    <div class="err" id="d-err"></div>
    <button class="btn primary block" type="submit">${ic("send")} Avançar para revisar ${ic("chevron-right")}</button>
   </form>`;
-  if (step === 2) return pageHead("Revisar seu ", "relato", "Confira se todas as informações estão corretas antes de enviar.", "file-search") + stepper() + `
+  if (step === 2)
+    return pageHead("Revisar seu ", "relato", "Confira se todas as informações estão corretas antes de enviar.", "file-search") + stepper() + `
   <div class="grid-2"><div class="stack">
    <section class="panel"><div class="panel-head"><h2>Resumo do seu relato</h2><button class="btn sm" data-a="editar">${ic("pencil")} Editar</button></div>
     <dl style="margin:0"><div class="kv"><dt>Título</dt><dd>${esc(draft.titulo)}</dd></div><div class="kv"><dt>Descrição</dt><dd style="color:var(--fg-2)">${esc(draft.descricao)}</dd></div><div class="kv"><dt>Local</dt><dd>${ic("map-pin")} ${esc(draft.local)}</dd></div><div class="kv"><dt>Categoria</dt><dd>${ic(CAT_ICON[draft.categoria] || "wrench")} ${esc(draft.categoria)}</dd></div></dl></section>
@@ -286,8 +553,6 @@ function vNovo() {
     <div class="tl"><span class="c">${ic("bell")}</span><div><b>Você será notificado</b><small>Cada atualização aparece aqui e no sino de notificações.</small></div></div></div></section></div></div>
   <div style="display:flex;gap:10px;flex-wrap:wrap"><button class="btn outline" style="flex:1" onclick="go('inicio')">${ic("home")} Voltar para o início</button><button class="btn" style="flex:1" data-a="novo">${ic("plus")} Fazer outro relato</button></div>`;
 }
-
-/* ---------- meus relatos / respostas ---------- */
 function thumb(r) { return `<div class="thumb">${r.fotos && r.fotos[0] ? `<img src="${fotoUrl(r.fotos[0])}" alt="" loading="lazy">` : ic(CAT_ICON[r.categoria] || "file-text")}</div>`; }
 function relItem(r, opts = {}) {
   const ult = r.respostas[r.respostas.length - 1];
@@ -321,8 +586,17 @@ function timelineHtml(r) {
 }
 function fotosHtml(r) { return r.fotos && r.fotos.length ? `<div class="slots" style="margin:10px 0">${r.fotos.map(f => `<button class="slot" data-a="zoom" data-src="${fotoUrl(f)}" aria-label="Ampliar foto"><img src="${fotoUrl(f)}" alt="Evidência" loading="lazy"></button>`).join("")}</div>` : ""; }
 async function openDetalhe(id) {
-  const r = REL.find(x => x.id === id); if (!r) return;
-  if (!r.lidoPeloAluno) { r.lidoPeloAluno = true; NOT.forEach(n => { if (n.relatoId === id) n.lida = true; }); api("POST", `/api/relatos/${id}/lido`).catch(() => { }); }
+  const r = REL.find(x => x.id === id);
+  if (!r)
+    return;
+  if (!r.lidoPeloAluno) {
+    r.lidoPeloAluno = true;
+    NOT.forEach(n => {
+      if (n.relatoId === id)
+        n.lida = true;
+    });
+    api("POST", `/api/relatos/${id}/lido`).catch(() => { });
+  }
   modal(`<div class="modal-head"><div><h2>${esc(r.titulo)}</h2><p>Protocolo <span class="tnum">#${esc(r.protocolo)}</span></p></div><button class="icon-btn" data-a="fechar" aria-label="Fechar">${ic("x")}</button></div>
    <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:6px">${badge(r.status)}<span class="chip">${ic(CAT_ICON[r.categoria] || "wrench")}${esc(r.categoria)}</span><span class="chip">${ic("map-pin")}${esc(r.local)}</span></div>
    <dl style="margin:0"><div class="kv"><dt>Descrição</dt><dd style="color:var(--fg-2)">${esc(r.descricao)}</dd></div><div class="kv"><dt>Enviado em</dt><dd>${fDT(r.criadoEm)}</dd></div></dl>
@@ -331,26 +605,37 @@ async function openDetalhe(id) {
    <h3 style="font-size:1rem;margin:18px 0 10px">Andamento</h3>${timelineHtml(r)}`, "wide");
   render();
 }
-
-/* ---------- estatísticas ---------- */
 function hbars(arr, iconFn, tot) {
   const mx = Math.max(1, ...arr.map(x => x[1]));
   return arr.length ? `<div class="hbars">${arr.map(([n, v]) => `<div class="hb" data-tip="${esc(n)}: ${v} relato${v !== 1 ? "s" : ""}"><span class="nm">${ic(iconFn(n))}${esc(n)}</span><span class="ct tnum">${v}</span><span class="tr"><span class="fl" style="display:block;width:${v / mx * 100}%"></span></span><span class="pc tnum">${Math.round(v / (tot || 1) * 100)}%</span></div>`).join("")}</div>` : `<p class="sub">Sem dados ainda.</p>`;
 }
 const agrupar = (L, key) => { const m = {}; L.forEach(r => m[r[key]] = (m[r[key]] || 0) + 1); return Object.entries(m).sort((a, b) => b[1] - a[1]); };
 function donut(c) {
-  const tot = c.total || 1, R = 70, C = 2 * Math.PI * R; let off = 0;
+  const tot = c.total || 1, R = 70, C = 2 * Math.PI * R;
+  let off = 0;
   const seg = [["Resolvidos", c.resolvido, "var(--ok)"], ["Em análise", c.analise, "var(--info)"], ["Não resolvidos", c.nao_resolvido, "var(--bad)"]];
   const arcs = seg.map(([n, v, col]) => { const len = v / tot * C; const gap = v && v < tot ? 3 : 0; const s = `<circle cx="90" cy="90" r="${R}" fill="none" stroke="${col}" stroke-width="22" stroke-dasharray="${Math.max(len - gap, 0)} ${C}" stroke-dashoffset="${-off}" transform="rotate(-90 90 90)" data-tip="${n}: ${v} (${Math.round(v / tot * 100)}%)"></circle>`; off += len; return s; }).join("");
   return `<div class="donut-wrap"><svg class="donut" viewBox="0 0 180 180" role="img" aria-label="Gráfico de status"><circle cx="90" cy="90" r="${R}" fill="none" stroke="var(--muted-soft)" stroke-width="22"/>${c.total ? arcs : ""}<text x="90" y="88" text-anchor="middle" font-family="Sora" font-weight="800" font-size="30">${c.total}</text><text x="90" y="110" text-anchor="middle" font-size="12" style="fill:var(--fg-3)">relatos</text></svg>
    <div class="legend">${seg.map(([n, v, col]) => `<div class="lg"><i class="sw" style="background:${col}"></i><span>${n}</span><span class="v tnum">${v}</span><span class="p tnum">${Math.round(v / tot * 100)}%</span></div>`).join("")}<p class="sub">“Em análise” inclui relatos recebidos que ainda aguardam avaliação.</p></div></div>`;
 }
 function weekly(L, n = 6) {
-  const end = new Date(); end.setHours(23, 59, 59); end.setDate(end.getDate() + (6 - ((end.getDay() + 6) % 7)));
-  const weeks = []; for (let i = n - 1; i >= 0; i--) { const e = new Date(end); e.setDate(e.getDate() - 7 * i); const s = new Date(e); s.setDate(s.getDate() - 6); s.setHours(0, 0, 0); weeks.push({ s, v: L.filter(r => { const d = new Date(r.criadoEm); return d >= s && d <= e; }).length }); }
+  const end = new Date();
+  end.setHours(23, 59, 59);
+  end.setDate(end.getDate() + (6 - ((end.getDay() + 6) % 7)));
+  const weeks = [];
+  for (let i = n - 1; i >= 0; i--) {
+    const e = new Date(end);
+    e.setDate(e.getDate() - 7 * i);
+    const s = new Date(e);
+    s.setDate(s.getDate() - 6);
+    s.setHours(0, 0, 0);
+    weeks.push({ s, v: L.filter(r => { const d = new Date(r.criadoEm); return d >= s && d <= e; }).length });
+  }
   const W = 560, H = 200, pl = 28, pb = 26, pt = 12, mx = Math.max(2, ...weeks.map(w => w.v)), yMax = Math.ceil(mx / 2) * 2, bw = (W - pl) / weeks.length, step = Math.max(1, yMax / 4);
   const y = v => pt + (H - pt - pb) * (1 - v / yMax);
-  let grid = ""; for (let t = 0; t <= yMax; t += step) grid += `<line class="gl" x1="${pl}" x2="${W}" y1="${y(t)}" y2="${y(t)}"/><text x="${pl - 8}" y="${y(t) + 4}" text-anchor="end">${t}</text>`;
+  let grid = "";
+  for (let t = 0; t <= yMax; t += step)
+    grid += `<line class="gl" x1="${pl}" x2="${W}" y1="${y(t)}" y2="${y(t)}"/><text x="${pl - 8}" y="${y(t) + 4}" text-anchor="end">${t}</text>`;
   const bars = weeks.map((w, i) => { const tip = `Semana de ${fD(w.s)}: ${w.v} relato${w.v !== 1 ? "s" : ""}`; return `<rect class="bar" x="${pl + i * bw + bw * .28}" y="${y(w.v)}" width="${bw * .44}" height="${Math.max(H - pb - y(w.v), 0)}" rx="4" data-tip="${tip}"/><rect x="${pl + i * bw}" y="${pt}" width="${bw}" height="${H - pt - pb}" fill="transparent" data-tip="${tip}"/><text x="${pl + i * bw + bw / 2}" y="${H - 8}" text-anchor="middle">${pad(w.s.getDate())}/${pad(w.s.getMonth() + 1)}</text>`; }).join("");
   return `<div style="overflow-x:auto"><svg class="vchart" viewBox="0 0 ${W} ${H}" role="img" aria-label="Relatos por semana">${grid}${bars}</svg></div>`;
 }
@@ -367,8 +652,6 @@ function vStats() {
   <section class="panel"><div class="panel-head"><div><h2>Evolução dos relatos</h2><p class="sub">Relatos enviados por semana nas últimas 6 semanas.</p></div></div>${weekly(REL)}</section>`
       : empty("bar-chart-3", "Ainda não há dados.", "Os gráficos aparecem depois do seu primeiro relato.", `<button class="btn primary sm" data-a="novo">${ic("plus")} Fazer um relato</button>`));
 }
-
-/* ---------- escola ---------- */
 function escolaCard() {
   const e = CFG.escola;
   return `<section class="panel school-card"><div class="school-img">${ic("school")}</div><div><h2>${esc(e.nome || "Escola ainda não configurada")}</h2><p class="sub">${esc(e.campus || (isAdmin() ? "Preencha os dados em “Dados da escola”." : "A administração ainda não preencheu os dados da escola."))}</p>${e.endereco || e.cidade ? `<p style="display:flex;gap:8px;margin-top:10px;color:var(--fg-2)">${ic("map-pin")}<span>${esc(e.endereco)}${e.cidade ? "<br>" + esc(e.cidade) : ""}</span></p>` : ""}<div class="chips"><span class="chip">${ic("school")}Unidade de ensino</span><span class="chip">${ic("users")}Comunidade escolar</span></div></div></section>`;
@@ -382,8 +665,6 @@ function vEscola() {
   return pageHead("Minha ", "escola", "Veja informações da sua escola e acompanhe os relatos enviados pela comunidade escolar.", "school") + escolaCard() + tiles(g) + `
   <section class="panel"><div class="panel-head"><div><h2>Blocos e locais</h2><p class="sub">Relatos de toda a comunidade escolar em cada parte da escola. Toque para ver os seus.</p></div></div>${blocosHtml(true)}</section>`;
 }
-
-/* ---------- ajuda ---------- */
 const FAQ = [
   ["Como faço para enviar um relato?", "Toque em “Fazer relato”, preencha o título, a descrição, o local e a categoria. Se quiser, adicione até 5 fotos. Depois revise as informações e toque em “Enviar relato”.", "relato"],
   ["Quais tipos de problemas posso relatar?", "Qualquer problema de infraestrutura da escola: iluminação, hidráulica, parte elétrica, higiene, mobiliário, estrutura, climatização e outros. O app não serve para denúncias contra pessoas.", "tipos"],
@@ -419,8 +700,6 @@ function chatModal() {
    <div class="stack" style="max-height:300px;overflow:auto;margin-bottom:12px">${SUP.length ? SUP.map(m => `<div class="msg"><p>${esc(m.texto)}</p><small>Você · ${fDT(m.em)}</small>${m.resposta ? `<div class="reply"><span class="ri">${ic("school")}</span><div><b>${esc(m.resposta.adminNome || "Administração")}</b><small>${fDT(m.resposta.em)}</small><p>${esc(m.resposta.texto)}</p></div></div>` : `<small class="c-info">Aguardando resposta</small>`}</div>`).join("") : `<p class="sub">Você ainda não enviou mensagens.</p>`}</div>
    <form class="form" id="f-chat"><div class="field"><label for="ch-msg">Nova mensagem</label><textarea class="textarea" id="ch-msg" maxlength="1000" placeholder="Conte o que está acontecendo."></textarea></div><div class="modal-actions"><button class="btn primary" type="submit">${ic("send")} Enviar mensagem</button></div></form>`, "wide");
 }
-
-/* ---------- configurações ---------- */
 function sw(k, label, desc, icon) { return `<div class="set-row">${ic(icon)}<div><b>${label}</b><small>${desc}</small></div><label class="switch"><input type="checkbox" data-pref="${k}" id="p-${k}" ${ME.prefs[k] ? "checked" : ""} aria-label="${label}"><span></span></label></div>`; }
 function profileBlock() {
   const u = ME;
@@ -449,8 +728,6 @@ function vConfig() {
    <button class="set-row row-btn" data-a="ver-termos">${ic("file-text")}<div><b>Termos de uso</b><small>Leia os termos de uso do sistema.</small></div>${ic("chevron-right")}</button>
    <button class="set-row row-btn" data-a="ver-privacidade">${ic("shield-check")}<div><b>Política de privacidade</b><small>Veja como seus dados são protegidos.</small></div>${ic("chevron-right")}</button></section>`;
 }
-
-/* ================= ADMIN ================= */
 function vPainel() {
   const c = counts(AREL);
   const pend = sorted(AREL).filter(r => r.status === "recebido").reverse().slice(0, 5);
@@ -483,7 +760,9 @@ function vAdminRelatos() {
 }
 const MODELOS = ["Recebemos seu relato e a equipe de manutenção já foi acionada.", "O problema foi resolvido. Obrigado por avisar!", "Seu relato foi encaminhado à diretoria de ensino. Avisaremos assim que houver retorno.", "No momento não temos previsão para a solução. Seu relato continua registrado."];
 function adminDetalhe(id) {
-  const r = AREL.find(x => x.id === id); if (!r) return;
+  const r = AREL.find(x => x.id === id);
+  if (!r)
+    return;
   modal(`<div class="modal-head"><div><h2>${esc(r.titulo)}</h2><p>Protocolo <span class="tnum">#${esc(r.protocolo)}</span> · enviado em ${fDT(r.criadoEm)}</p></div><button class="icon-btn" data-a="fechar" aria-label="Fechar">${ic("x")}</button></div>
    <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:6px">${badge(r.status)}<span class="chip">${ic(CAT_ICON[r.categoria] || "wrench")}${esc(r.categoria)}</span><span class="chip">${ic("map-pin")}${esc(r.local)}</span></div>
    <dl style="margin:0"><div class="kv"><dt>Aluno</dt><dd>${r.aluno.mostrarNome === false ? `<span style="color:var(--fg-3)">Nome oculto pelo aluno</span>` : esc(r.aluno.nome)}${r.aluno.turma ? ` · ${esc(r.aluno.turma)}` : ""}</dd></div><div class="kv"><dt>Descrição</dt><dd style="color:var(--fg-2)">${esc(r.descricao)}</dd></div></dl>
@@ -531,11 +810,22 @@ function vRegistro() {
   <section class="panel"><div class="panel-head"><div><h2>Registro de ações</h2><p class="sub">As últimas 300 ações dos administradores.</p></div></div>
    ${AAUD.length ? `<div class="table-wrap"><table class="table"><thead><tr><th>Quando</th><th>Administrador</th><th>Ação</th><th>Sobre</th></tr></thead><tbody>${AAUD.map(a => `<tr><td class="tnum">${fDT(a.em)}</td><td>${esc(a.adminNome)}</td><td>${esc(a.acao)}</td><td>${esc(a.alvo)}</td></tr>`).join("")}</tbody></table></div>` : empty("history", "Nenhuma ação registrada ainda.", "Mudanças de status, respostas e alterações de usuários aparecem aqui.")}</section>`;
 }
-
-/* ---------- modais ---------- */
-function modal(html, cls = "") { closeModal(); const b = document.createElement("div"); b.className = "modal-bg"; b.id = "modal"; b.innerHTML = `<div class="modal ${cls}" role="dialog" aria-modal="true">${html}</div>`; b.addEventListener("click", e => { if (e.target === b) closeModal(); }); document.body.appendChild(b); icons(); const f = b.querySelector("textarea,input:not([type=radio]),button"); f && f.focus(); }
+function modal(html, cls = "") {
+  closeModal(); const b = document.createElement("div"); b.className = "modal-bg"; b.id = "modal"; b.innerHTML = `<div class="modal ${cls}" role="dialog" aria-modal="true">${html}</div>`; b.addEventListener("click", e => {
+    if (e.target === b)
+      closeModal();
+  }); document.body.appendChild(b); icons(); const f = b.querySelector("textarea,input:not([type=radio]),button"); f && f.focus();
+}
 function closeModal() { const m = $("#modal"); m && m.remove(); }
-document.addEventListener("keydown", e => { if (e.key === "Escape") { closeModal(); if (popOpen) { popOpen = false; render(); } } });
+document.addEventListener("keydown", e => {
+  if (e.key === "Escape") {
+    closeModal();
+    if (popOpen) {
+      popOpen = false;
+      render();
+    }
+  }
+});
 function contaModal() {
   modal(`<div class="modal-head"><div><h2>Minha conta</h2><p>Gerencie seu perfil e outras opções da sua conta.</p></div><button class="icon-btn" data-a="fechar" aria-label="Fechar">${ic("x")}</button></div>${profileBlock()}
  <div class="menu-list">
@@ -556,163 +846,600 @@ function editarPerfil() {
   <div class="modal-actions"><button type="button" class="btn" data-a="fechar">Cancelar</button><button class="btn primary" type="submit">${ic("check")} Salvar alterações</button></div></form>`);
 }
 function confirmar(titulo, texto, acao, label, extra = "", dataId = "") { modal(`<div class="modal-head"><div><h2>${titulo}</h2><p>${texto}</p></div></div>${extra}<div class="err" id="cf-err"></div><div class="modal-actions"><button class="btn" data-a="fechar">Cancelar</button><button class="btn primary" data-a="${acao}" data-id="${dataId}">${label}</button></div>`); }
-
-/* ---------- eventos ---------- */
-async function acao(fn) { try { await fn(); } catch (e) { toast(esc(e.message), "err"); } }
-document.addEventListener("click", async e => {
+async function acao(fn) {
+  try {
+    await fn();
+  }
+  catch (e) {
+    toast(esc(e.message), "err");
+  }
+}
+document.addEventListener("click", async (e) => {
   const t = e.target.closest("[data-a]");
-  if (popOpen && !e.target.closest(".pop") && !(t && t.dataset.a === "bell")) { popOpen = false; render(); return; }
-  if (!t) return;
+  if (popOpen && !e.target.closest(".pop") && !(t && t.dataset.a === "bell")) {
+    popOpen = false;
+    render();
+    return;
+  }
+  if (!t)
+    return;
   const a = t.dataset.a, id = t.dataset.id;
   switch (a) {
-    case "voltar": history.length > 1 ? history.back() : go(""); break;
-    case "bell": popOpen = !popOpen; render(); break;
-    case "open-notif": { const n = NOT.find(x => x.id === id); popOpen = false; if (n) { n.lida = true; if (n.relatoId && REL.some(r => r.id === n.relatoId)) openDetalhe(n.relatoId); else render(); } break; }
-    case "ler-todas": acao(async () => { await api("POST", "/api/notificacoes/lidas"); NOT.forEach(n => n.lida = true); REL.forEach(r => r.lidoPeloAluno = true); popOpen = false; render(); toast("Tudo marcado como lido."); }); break;
-    case "termos-from": termsFrom = t.dataset.from; captureReg(); go("termos"); break;
-    case "termos-voltar": { const c = $("#t-aceite"); if (c) regDraft.aceite = c.checked; go(ME ? "configuracoes" : termsFrom); break; }
-    case "termos-ok": { const c = $("#t-aceite"); if (!c.checked) { toast("Marque “Li e aceito os termos de uso” para continuar.", "err"); return; } regDraft.aceite = true; go("cadastro"); break; }
-    case "esqueci": toast("Para redefinir sua senha, procure a secretaria ou a administração da escola com seu RA.", "info"); break;
-    case "sair": closeModal(); confirmar("Sair da conta?", "Você vai voltar para a tela inicial.", "sair-ok", "Sair"); break;
-    case "sair-ok": acao(async () => { closeModal(); await api("POST", "/api/logout"); ME = null; REL = []; NOT = []; AREL = []; AUS = []; go("boas-vindas"); }); break;
-    case "conta": contaModal(); break;
-    case "mais": modal(`<div class="modal-head"><div><h2>Menu</h2></div><button class="icon-btn" data-a="fechar" aria-label="Fechar">${ic("x")}</button></div><div class="menu-list">
+    case "rolar": {
+      const alvo = document.getElementById(t.dataset.to);
+      if (alvo)
+        alvo.scrollIntoView({ behavior: "smooth", block: "start" });
+      $("#lp-menu")?.classList.remove("open");
+      break;
+    }
+    case "lp-menu":
+      $("#lp-menu").classList.toggle("open");
+      break;
+    case "voltar":
+      history.length > 1 ? history.back() : go("");
+      break;
+    case "bell":
+      popOpen = !popOpen;
+      render();
+      break;
+    case "open-notif": {
+      const n = NOT.find(x => x.id === id);
+      popOpen = false;
+      if (n) {
+        n.lida = true;
+        if (n.relatoId && REL.some(r => r.id === n.relatoId))
+          openDetalhe(n.relatoId);
+        else
+          render();
+      }
+      break;
+    }
+    case "ler-todas":
+      acao(async () => { await api("POST", "/api/notificacoes/lidas"); NOT.forEach(n => n.lida = true); REL.forEach(r => r.lidoPeloAluno = true); popOpen = false; render(); toast("Tudo marcado como lido."); });
+      break;
+    case "termos-from":
+      termsFrom = t.dataset.from;
+      captureReg();
+      go("termos");
+      break;
+    case "termos-voltar": {
+      const c = $("#t-aceite");
+      if (c)
+        regDraft.aceite = c.checked;
+      go(ME ? "configuracoes" : termsFrom);
+      break;
+    }
+    case "termos-ok": {
+      const c = $("#t-aceite");
+      if (!c.checked) {
+        toast("Marque “Li e aceito os termos de uso” para continuar.", "err");
+        return;
+      }
+      regDraft.aceite = true;
+      go("cadastro");
+      break;
+    }
+    case "esqueci":
+      toast("Para redefinir sua senha, procure a secretaria ou a administração da escola com seu RA.", "info");
+      break;
+    case "sair":
+      closeModal();
+      confirmar("Sair da conta?", "Você vai voltar para a tela inicial.", "sair-ok", "Sair");
+      break;
+    case "sair-ok":
+      acao(async () => { closeModal(); await api("POST", "/api/logout"); ME = null; REL = []; NOT = []; AREL = []; AUS = []; await carregarPublico(); go("site"); });
+      break;
+    case "conta":
+      contaModal();
+      break;
+    case "mais":
+      modal(`<div class="modal-head"><div><h2>Menu</h2></div><button class="icon-btn" data-a="fechar" aria-label="Fechar">${ic("x")}</button></div><div class="menu-list">
      ${(isAdmin() ? [["registro", "history", "Registro e backup", "Ações dos administradores e db.json"], ["configuracoes", "settings", "Minha conta", "Senha e aparência"]] : [["escola", "school", "Minha escola", escolaNome()], ["ajuda", "help-circle", "Ajuda", "Dúvidas e suporte"], ["configuracoes", "settings", "Configurações", "Conta, notificações e aparência"]]).map(m => `<button data-a="nav" data-h="${m[0]}">${ic(m[1])}<div><b>${m[2]}</b><small>${esc(m[3])}</small></div>${ic("chevron-right")}</button>`).join("")}
-     <button class="out" data-a="sair">${ic("log-out")}<div><b>Sair da conta</b></div>${ic("chevron-right")}</button></div>`); break;
-    case "nav": closeModal(); go(t.dataset.h); break;
-    case "ir-config": closeModal(); go("configuracoes"); break;
-    case "fechar": closeModal(); break;
-    case "rm-foto": captureDraft(); draft.fotos.splice(+t.dataset.i, 1); render(); break;
-    case "editar": step = 1; render(); window.scrollTo(0, 0); break;
-    case "enviar": enviar(); break;
-    case "novo": step = 1; draft = { titulo: "", descricao: "", local: "", categoria: "", fotos: [] }; go("novo-relato"); break;
-    case "copiar": try { await navigator.clipboard.writeText(t.dataset.v); toast("Copiado: " + esc(t.dataset.v)); } catch (_) { toast("Não foi possível copiar. Selecione o texto e copie manualmente.", "err"); } break;
-    case "detalhe": openDetalhe(id); break;
-    case "zoom": { const src = t.dataset.src; const b = document.createElement("div"); b.className = "lightbox"; b.innerHTML = `<img src="${esc(src)}" alt="Foto do relato"><button class="icon-btn" aria-label="Fechar">✕</button>`; b.addEventListener("click", () => b.remove()); document.body.appendChild(b); break; }
-    case "f-rel": filtroRel = t.dataset.k; render(); break;
-    case "f-resp": filtroResp = t.dataset.k; render(); break;
-    case "bloco": { const nome = t.dataset.n; const BL = { "Bloco A": l => l === "Bloco A", "Bloco B": l => l === "Bloco B", "Salas de aula": l => /^Sala /.test(l), "Banheiros": l => l === "Banheiros", "Área externa": l => l === "Área externa" }; const m = BL[nome] || (l => ["Laboratório", "Biblioteca", "Cantina", "Corredores", "Outro local"].includes(l)); const mine = sorted(REL).filter(r => m(r.local)); modal(`<div class="modal-head"><div><h2>${esc(nome)}</h2><p>Seus relatos neste local:</p></div><button class="icon-btn" data-a="fechar" aria-label="Fechar">${ic("x")}</button></div><div class="rlist">${mine.length ? mine.map(r => relItem(r)).join("") : empty("inbox", "Você ainda não fez relatos aqui.", "Viu um problema nesse local? Relate agora.")}</div>`, "wide"); break; }
-    case "topico": faqTopic = faqTopic === t.dataset.k ? "" : t.dataset.k; faqQ = ""; render(); $("#faq")?.scrollIntoView({ behavior: "smooth", block: "start" }); break;
-    case "limpar-faq": faqTopic = ""; faqQ = ""; render(); break;
-    case "chat": acao(async () => { SUP = (await api("GET", "/api/suporte")).mensagens; chatModal(); }); break;
-    case "tema": { const v = t.dataset.t; const p = v === "padrao" ? { accent: "red", mode: "dark" } : v === "azul" ? { accent: "blue", mode: "dark" } : { mode: "auto" }; salvarTema(p); toast("Aparência atualizada."); break; }
-    case "fs": salvarTema({ fs: +t.dataset.v }); break;
-    case "meus-dados": acao(async () => { await baixarJSON("meus-dados-estudantes-sos.json", { exportadoEm: new Date().toISOString(), perfil: ME, relatos: REL, notificacoes: NOT, mensagens: SUP }); }); break;
-    case "backup": acao(async () => { const res = await fetch("/api/admin/backup", { credentials: "same-origin" }); if (!res.ok) throw new Error("Não foi possível gerar o backup."); await baixarJSON(`estudantes-sos-backup-${new Date().toISOString().slice(0, 10)}.json`, await res.json()); toast("Backup gerado."); }); break;
-    case "excluir": confirmar("Excluir sua conta?", "Seus dados, relatos e fotos serão apagados do servidor. Essa ação não pode ser desfeita.", "excluir-ok", "Excluir conta", `<div class="field"><label for="cf-senha">Digite sua senha para confirmar</label><input class="input" id="cf-senha" type="password" autocomplete="current-password"></div>`); break;
-    case "excluir-ok": acao(async () => { try { await api("DELETE", "/api/me", { senha: $("#cf-senha").value }); } catch (er) { $("#cf-err").textContent = er.message; return; } closeModal(); ME = null; go("boas-vindas"); toast("Sua conta foi excluída.", "info"); }); break;
-    case "editar-perfil": editarPerfil(); break;
-    case "seguranca": modal(`<div class="modal-head"><div><h2>Alterar senha</h2><p>Depois de alterar, outras sessões abertas são encerradas.</p></div><button class="icon-btn" data-a="fechar" aria-label="Fechar">${ic("x")}</button></div><form class="form" id="f-senha" novalidate><div class="field"><label for="s-atual">Senha atual</label><input class="input" id="s-atual" type="password" autocomplete="current-password"></div><div class="field"><label for="s-nova">Nova senha</label><input class="input" id="s-nova" type="password" autocomplete="new-password"></div><div class="field"><label for="s-conf">Confirmar nova senha</label><input class="input" id="s-conf" type="password" autocomplete="new-password"></div><div class="err" id="s-err"></div><div class="modal-actions"><button class="btn primary" type="submit">Alterar senha</button></div></form>`); break;
-    case "ver-termos": modal(`<div class="modal-head"><div><h2>Termos de uso</h2></div><button class="icon-btn" data-a="fechar" aria-label="Fechar">${ic("x")}</button></div><div class="terms">${TERMOS}</div>`, "wide"); break;
-    case "ver-privacidade": modal(`<div class="modal-head"><div><h2>Política de privacidade</h2><p>Como o Estudantes S.O.S. trata os seus dados.</p></div><button class="icon-btn" data-a="fechar" aria-label="Fechar">${ic("x")}</button></div><div class="terms"><p>Coletamos apenas o necessário para o sistema funcionar: dados de cadastro, a escola vinculada, o conteúdo e as fotos dos relatos, datas de atividade e informações técnicas de segurança.</p><p>As senhas são guardadas com criptografia (scrypt) e nunca ficam visíveis, nem para a administração. Do CPF guardamos só uma versão criptografada, usada para impedir contas duplicadas, e os dígitos do meio.</p><p>Os relatos e as fotos só são vistos por você e pela administração da escola. Seu nome só aparece para a escola se você permitir em Configurações › Privacidade.</p><p>Seus dados pessoais não são divulgados publicamente. O tratamento segue a LGPD (Lei nº 13.709/2018) e considera o melhor interesse de crianças e adolescentes. Você pode baixar ou excluir seus dados a qualquer momento em Configurações.</p></div>`, "wide"); break;
-    /* admin */
-    case "a-detalhe": adminDetalhe(id); break;
-    case "ver-pendentes": aFiltro.status = "recebido"; go("admin-relatos"); break;
-    case "af-status": aFiltro.status = t.dataset.k; render(); break;
-    case "modelo": { const ta = $("#ar-resp"); ta.value = MODELOS[+t.dataset.i]; ta.focus(); break; }
-    case "a-resolver": acao(async () => { const r = (await api("PATCH", `/api/admin/relatos/${id}`, { status: "resolvido", resposta: $("#ar-resp")?.value || "" })).relato; troca(r); closeModal(); await recarregar(); render(); toast("Relato marcado como resolvido. O aluno foi notificado."); }); break;
-    case "a-remover": confirmar("Remover este relato?", "Use para relatos falsos, ofensivos ou fora do propósito do app. O relato e as fotos serão apagados e o aluno será avisado.", "a-remover-ok", "Remover relato", `<div class="field"><label for="cf-motivo">Motivo (o aluno verá)</label><input class="input" id="cf-motivo" maxlength="200" placeholder="Ex.: conteúdo não relacionado à infraestrutura"></div>`, id); break;
-    case "a-remover-ok": acao(async () => { await api("DELETE", `/api/admin/relatos/${id}`, { motivo: $("#cf-motivo").value }); AREL = AREL.filter(r => r.id !== id); closeModal(); await recarregar(); render(); toast("Relato removido."); }); break;
-    case "novo-admin": modal(`<div class="modal-head"><div><h2>Novo administrador</h2><p>Essa pessoa poderá ver todos os relatos, responder e gerenciar usuários.</p></div><button class="icon-btn" data-a="fechar" aria-label="Fechar">${ic("x")}</button></div><form class="form" id="f-novo-admin" novalidate><div class="field"><label for="na-nome">Nome completo</label><input class="input" id="na-nome"></div><div class="field"><label for="na-ra">Login</label><input class="input" id="na-ra" placeholder="Ex.: DIRECAO"></div><div class="field"><label for="na-email">E-mail (opcional)</label><input class="input" id="na-email" type="email"></div><div class="field"><label for="na-senha">Senha inicial (mínimo 8 caracteres)</label><input class="input" id="na-senha" type="password" autocomplete="new-password"></div><div class="err" id="na-err"></div><div class="modal-actions"><button class="btn primary" type="submit">${ic("user-plus")} Criar administrador</button></div></form>`); break;
-    case "u-senha": { const u = AUS.find(x => x.id === id); modal(`<div class="modal-head"><div><h2>Redefinir senha</h2><p>${esc(u.nome)} · ${esc(u.ra)}. Passe a nova senha para a pessoa pessoalmente.</p></div><button class="icon-btn" data-a="fechar" aria-label="Fechar">${ic("x")}</button></div><form class="form" id="f-u-senha" data-id="${id}" novalidate><div class="field"><label for="us-nova">Nova senha (mínimo 6 caracteres)</label><input class="input" id="us-nova" type="text" autocomplete="off"></div><div class="err" id="us-err"></div><div class="modal-actions"><button class="btn primary" type="submit">Redefinir senha</button></div></form>`); break; }
-    case "u-bloq": { const u = AUS.find(x => x.id === id); if (u.bloqueado) acao(async () => { await api("PATCH", `/api/admin/usuarios/${id}`, { bloqueado: false }); await recarregar(); render(); toast("Conta reativada."); }); else confirmar("Suspender esta conta?", `${esc(u.nome)} não poderá entrar nem enviar relatos até ser reativado.`, "u-bloq-ok", "Suspender", "", id); break; }
-    case "u-bloq-ok": acao(async () => { await api("PATCH", `/api/admin/usuarios/${id}`, { bloqueado: true }); closeModal(); await recarregar(); render(); toast("Conta suspensa."); }); break;
+     <button class="out" data-a="sair">${ic("log-out")}<div><b>Sair da conta</b></div>${ic("chevron-right")}</button></div>`);
+      break;
+    case "nav":
+      closeModal();
+      go(t.dataset.h);
+      break;
+    case "ir-config":
+      closeModal();
+      go("configuracoes");
+      break;
+    case "fechar":
+      closeModal();
+      break;
+    case "rm-foto":
+      captureDraft();
+      draft.fotos.splice(+t.dataset.i, 1);
+      render();
+      break;
+    case "editar":
+      step = 1;
+      render();
+      window.scrollTo(0, 0);
+      break;
+    case "enviar":
+      enviar();
+      break;
+    case "novo":
+      step = 1;
+      draft = { titulo: "", descricao: "", local: "", categoria: "", fotos: [] };
+      go("novo-relato");
+      break;
+    case "copiar":
+      try {
+        await navigator.clipboard.writeText(t.dataset.v);
+        toast("Copiado: " + esc(t.dataset.v));
+      }
+      catch (_) {
+        toast("Não foi possível copiar. Selecione o texto e copie manualmente.", "err");
+      }
+      break;
+    case "detalhe":
+      openDetalhe(id);
+      break;
+    case "zoom": {
+      const src = t.dataset.src;
+      const b = document.createElement("div");
+      b.className = "lightbox";
+      b.innerHTML = `<img src="${esc(src)}" alt="Foto do relato"><button class="icon-btn" aria-label="Fechar">✕</button>`;
+      b.addEventListener("click", () => b.remove());
+      document.body.appendChild(b);
+      break;
+    }
+    case "f-rel":
+      filtroRel = t.dataset.k;
+      render();
+      break;
+    case "f-resp":
+      filtroResp = t.dataset.k;
+      render();
+      break;
+    case "bloco": {
+      const nome = t.dataset.n;
+      const BL = { "Bloco A": l => l === "Bloco A", "Bloco B": l => l === "Bloco B", "Salas de aula": l => /^Sala /.test(l), "Banheiros": l => l === "Banheiros", "Área externa": l => l === "Área externa" };
+      const m = BL[nome] || (l => ["Laboratório", "Biblioteca", "Cantina", "Corredores", "Outro local"].includes(l));
+      const mine = sorted(REL).filter(r => m(r.local));
+      modal(`<div class="modal-head"><div><h2>${esc(nome)}</h2><p>Seus relatos neste local:</p></div><button class="icon-btn" data-a="fechar" aria-label="Fechar">${ic("x")}</button></div><div class="rlist">${mine.length ? mine.map(r => relItem(r)).join("") : empty("inbox", "Você ainda não fez relatos aqui.", "Viu um problema nesse local? Relate agora.")}</div>`, "wide");
+      break;
+    }
+    case "topico":
+      faqTopic = faqTopic === t.dataset.k ? "" : t.dataset.k;
+      faqQ = "";
+      render();
+      $("#faq")?.scrollIntoView({ behavior: "smooth", block: "start" });
+      break;
+    case "limpar-faq":
+      faqTopic = "";
+      faqQ = "";
+      render();
+      break;
+    case "chat":
+      acao(async () => { SUP = (await api("GET", "/api/suporte")).mensagens; chatModal(); });
+      break;
+    case "tema": {
+      const v = t.dataset.t;
+      const p = v === "padrao" ? { accent: "red", mode: "dark" } : v === "azul" ? { accent: "blue", mode: "dark" } : { mode: "auto" };
+      salvarTema(p);
+      toast("Aparência atualizada.");
+      break;
+    }
+    case "fs":
+      salvarTema({ fs: +t.dataset.v });
+      break;
+    case "meus-dados":
+      acao(async () => { await baixarJSON("meus-dados-estudantes-sos.json", { exportadoEm: new Date().toISOString(), perfil: ME, relatos: REL, notificacoes: NOT, mensagens: SUP }); });
+      break;
+    case "backup":
+      acao(async () => {
+        const res = await fetch("/api/admin/backup", { credentials: "same-origin" }); if (!res.ok)
+          throw new Error("Não foi possível gerar o backup."); await baixarJSON(`estudantes-sos-backup-${new Date().toISOString().slice(0, 10)}.json`, await res.json()); toast("Backup gerado.");
+      });
+      break;
+    case "excluir":
+      confirmar("Excluir sua conta?", "Seus dados, relatos e fotos serão apagados do servidor. Essa ação não pode ser desfeita.", "excluir-ok", "Excluir conta", `<div class="field"><label for="cf-senha">Digite sua senha para confirmar</label><input class="input" id="cf-senha" type="password" autocomplete="current-password"></div>`);
+      break;
+    case "excluir-ok":
+      acao(async () => {
+        try {
+          await api("DELETE", "/api/me", { senha: $("#cf-senha").value });
+        }
+        catch (er) {
+          $("#cf-err").textContent = er.message;
+          return;
+        } closeModal(); ME = null; go("site"); toast("Sua conta foi excluída.", "info");
+      });
+      break;
+    case "editar-perfil":
+      editarPerfil();
+      break;
+    case "seguranca":
+      modal(`<div class="modal-head"><div><h2>Alterar senha</h2><p>Depois de alterar, outras sessões abertas são encerradas.</p></div><button class="icon-btn" data-a="fechar" aria-label="Fechar">${ic("x")}</button></div><form class="form" id="f-senha" novalidate><div class="field"><label for="s-atual">Senha atual</label><input class="input" id="s-atual" type="password" autocomplete="current-password"></div><div class="field"><label for="s-nova">Nova senha</label><input class="input" id="s-nova" type="password" autocomplete="new-password"></div><div class="field"><label for="s-conf">Confirmar nova senha</label><input class="input" id="s-conf" type="password" autocomplete="new-password"></div><div class="err" id="s-err"></div><div class="modal-actions"><button class="btn primary" type="submit">Alterar senha</button></div></form>`);
+      break;
+    case "ver-termos":
+      modal(`<div class="modal-head"><div><h2>Termos de uso</h2></div><button class="icon-btn" data-a="fechar" aria-label="Fechar">${ic("x")}</button></div><div class="terms">${TERMOS}</div>`, "wide");
+      break;
+    case "ver-privacidade":
+      modal(`<div class="modal-head"><div><h2>Política de privacidade</h2><p>Como o Estudantes S.O.S. trata os seus dados.</p></div><button class="icon-btn" data-a="fechar" aria-label="Fechar">${ic("x")}</button></div><div class="terms"><p>Coletamos apenas o necessário para o sistema funcionar: dados de cadastro, a escola vinculada, o conteúdo e as fotos dos relatos, datas de atividade e informações técnicas de segurança.</p><p>As senhas são guardadas com criptografia (scrypt) e nunca ficam visíveis, nem para a administração. Do CPF guardamos só uma versão criptografada, usada para impedir contas duplicadas, e os dígitos do meio.</p><p>Os relatos e as fotos só são vistos por você e pela administração da escola. Seu nome só aparece para a escola se você permitir em Configurações › Privacidade.</p><p>Seus dados pessoais não são divulgados publicamente. O tratamento segue a LGPD (Lei nº 13.709/2018) e considera o melhor interesse de crianças e adolescentes. Você pode baixar ou excluir seus dados a qualquer momento em Configurações.</p></div>`, "wide");
+      break;
+    case "a-detalhe":
+      adminDetalhe(id);
+      break;
+    case "ver-pendentes":
+      aFiltro.status = "recebido";
+      go("admin-relatos");
+      break;
+    case "af-status":
+      aFiltro.status = t.dataset.k;
+      render();
+      break;
+    case "modelo": {
+      const ta = $("#ar-resp");
+      ta.value = MODELOS[+t.dataset.i];
+      ta.focus();
+      break;
+    }
+    case "a-resolver":
+      acao(async () => { const r = (await api("PATCH", `/api/admin/relatos/${id}`, { status: "resolvido", resposta: $("#ar-resp")?.value || "" })).relato; troca(r); closeModal(); await recarregar(); render(); toast("Relato marcado como resolvido. O aluno foi notificado."); });
+      break;
+    case "a-remover":
+      confirmar("Remover este relato?", "Use para relatos falsos, ofensivos ou fora do propósito do app. O relato e as fotos serão apagados e o aluno será avisado.", "a-remover-ok", "Remover relato", `<div class="field"><label for="cf-motivo">Motivo (o aluno verá)</label><input class="input" id="cf-motivo" maxlength="200" placeholder="Ex.: conteúdo não relacionado à infraestrutura"></div>`, id);
+      break;
+    case "a-remover-ok":
+      acao(async () => { await api("DELETE", `/api/admin/relatos/${id}`, { motivo: $("#cf-motivo").value }); AREL = AREL.filter(r => r.id !== id); closeModal(); await recarregar(); render(); toast("Relato removido."); });
+      break;
+    case "novo-admin":
+      modal(`<div class="modal-head"><div><h2>Novo administrador</h2><p>Essa pessoa poderá ver todos os relatos, responder e gerenciar usuários.</p></div><button class="icon-btn" data-a="fechar" aria-label="Fechar">${ic("x")}</button></div><form class="form" id="f-novo-admin" novalidate><div class="field"><label for="na-nome">Nome completo</label><input class="input" id="na-nome"></div><div class="field"><label for="na-ra">Login</label><input class="input" id="na-ra" placeholder="Ex.: DIRECAO"></div><div class="field"><label for="na-email">E-mail (opcional)</label><input class="input" id="na-email" type="email"></div><div class="field"><label for="na-senha">Senha inicial (mínimo 8 caracteres)</label><input class="input" id="na-senha" type="password" autocomplete="new-password"></div><div class="err" id="na-err"></div><div class="modal-actions"><button class="btn primary" type="submit">${ic("user-plus")} Criar administrador</button></div></form>`);
+      break;
+    case "u-senha": {
+      const u = AUS.find(x => x.id === id);
+      modal(`<div class="modal-head"><div><h2>Redefinir senha</h2><p>${esc(u.nome)} · ${esc(u.ra)}. Passe a nova senha para a pessoa pessoalmente.</p></div><button class="icon-btn" data-a="fechar" aria-label="Fechar">${ic("x")}</button></div><form class="form" id="f-u-senha" data-id="${id}" novalidate><div class="field"><label for="us-nova">Nova senha (mínimo 6 caracteres)</label><input class="input" id="us-nova" type="text" autocomplete="off"></div><div class="err" id="us-err"></div><div class="modal-actions"><button class="btn primary" type="submit">Redefinir senha</button></div></form>`);
+      break;
+    }
+    case "u-bloq": {
+      const u = AUS.find(x => x.id === id);
+      if (u.bloqueado)
+        acao(async () => { await api("PATCH", `/api/admin/usuarios/${id}`, { bloqueado: false }); await recarregar(); render(); toast("Conta reativada."); });
+      else
+        confirmar("Suspender esta conta?", `${esc(u.nome)} não poderá entrar nem enviar relatos até ser reativado.`, "u-bloq-ok", "Suspender", "", id);
+      break;
+    }
+    case "u-bloq-ok":
+      acao(async () => { await api("PATCH", `/api/admin/usuarios/${id}`, { bloqueado: true }); closeModal(); await recarregar(); render(); toast("Conta suspensa."); });
+      break;
   }
 });
-function troca(r) { const i = AREL.findIndex(x => x.id === r.id); if (i >= 0) AREL[i] = r; }
+function troca(r) {
+  const i = AREL.findIndex(x => x.id === r.id); if (i >= 0)
+    AREL[i] = r;
+}
 async function salvarTema(p) {
   const atual = Object.assign(tema(), p);
-  try { localStorage.setItem("sos-tema", JSON.stringify(atual)); } catch { }
-  if (ME) { ME.prefs = Object.assign(ME.prefs || {}, p); render(); api("PATCH", "/api/me", { prefs: p }).catch(() => { }); } else render();
+  try {
+    localStorage.setItem("sos-tema", JSON.stringify(atual));
+  }
+  catch { }
+  if (ME) {
+    ME.prefs = Object.assign(ME.prefs || {}, p);
+    render();
+    api("PATCH", "/api/me", { prefs: p }).catch(() => { });
+  }
+  else
+    render();
 }
 document.addEventListener("change", e => {
   const p = e.target.dataset.pref;
-  if (p) { const v = e.target.checked; ME.prefs[p] = v; api("PATCH", "/api/me", { prefs: { [p]: v } }).then(() => toast(v ? "Ativado." : "Desativado.", "info")).catch(er => { ME.prefs[p] = !v; e.target.checked = !v; toast(esc(er.message), "err"); }); }
-  if (e.target.id === "d-files") addFiles(e.target.files);
-  if (e.target.id === "af-cat") { aFiltro.cat = e.target.value; render(); }
-  if (e.target.id === "af-local") { aFiltro.local = e.target.value; render(); }
+  if (p) {
+    const v = e.target.checked;
+    ME.prefs[p] = v;
+    api("PATCH", "/api/me", { prefs: { [p]: v } }).then(() => toast(v ? "Ativado." : "Desativado.", "info")).catch(er => { ME.prefs[p] = !v; e.target.checked = !v; toast(esc(er.message), "err"); });
+  }
+  if (e.target.id === "d-files")
+    addFiles(e.target.files);
+  if (e.target.id === "af-cat") {
+    aFiltro.cat = e.target.value;
+    render();
+  }
+  if (e.target.id === "af-local") {
+    aFiltro.local = e.target.value;
+    render();
+  }
 });
-function refocus(id, val) { const pos = val.length; render(); const b = $("#" + id); if (b) { b.focus(); b.setSelectionRange(pos, pos); } }
+function refocus(id, val) {
+  const pos = val.length; render(); const b = $("#" + id); if (b) {
+    b.focus();
+    b.setSelectionRange(pos, pos);
+  }
+}
 document.addEventListener("input", e => {
   const id = e.target.id;
-  if (id === "d-titulo") $("#c-titulo").textContent = e.target.value.length + "/100";
-  if (id === "d-descricao") $("#c-descricao").textContent = e.target.value.length + "/500";
-  if (id === "r-cpf") { let v = e.target.value.replace(/\D/g, "").slice(0, 11); v = v.replace(/(\d{3})(\d)/, "$1.$2").replace(/(\d{3})(\d)/, "$1.$2").replace(/(\d{3})(\d{1,2})$/, "$1-$2"); e.target.value = v; }
-  if (id === "e-tel") { let v = e.target.value.replace(/\D/g, "").slice(0, 11); v = v.length > 10 ? v.replace(/(\d{2})(\d{5})(\d{0,4})/, "($1) $2-$3") : v.replace(/(\d{2})(\d{0,4})(\d{0,4})/, (m, a, b, c) => `(${a}) ${b}${c ? "-" + c : ""}`); e.target.value = v; }
-  if (id === "busca") { faqQ = e.target.value; refocus(id, faqQ); }
-  if (id === "af-q") { aFiltro.q = e.target.value; refocus(id, aFiltro.q); }
-  if (id === "au-q") { aUsFiltro = e.target.value; refocus(id, aUsFiltro); }
-  if (id && id.startsWith("d-")) captureDraft();
+  if (id === "d-titulo")
+    $("#c-titulo").textContent = e.target.value.length + "/100";
+  if (id === "d-descricao")
+    $("#c-descricao").textContent = e.target.value.length + "/500";
+  if (id === "r-cpf") {
+    let v = e.target.value.replace(/\D/g, "").slice(0, 11);
+    v = v.replace(/(\d{3})(\d)/, "$1.$2").replace(/(\d{3})(\d)/, "$1.$2").replace(/(\d{3})(\d{1,2})$/, "$1-$2");
+    e.target.value = v;
+  }
+  if (id === "e-tel") {
+    let v = e.target.value.replace(/\D/g, "").slice(0, 11);
+    v = v.length > 10 ? v.replace(/(\d{2})(\d{5})(\d{0,4})/, "($1) $2-$3") : v.replace(/(\d{2})(\d{0,4})(\d{0,4})/, (m, a, b, c) => `(${a}) ${b}${c ? "-" + c : ""}`);
+    e.target.value = v;
+  }
+  if (id === "busca") {
+    faqQ = e.target.value;
+    refocus(id, faqQ);
+  }
+  if (id === "af-q") {
+    aFiltro.q = e.target.value;
+    refocus(id, aFiltro.q);
+  }
+  if (id === "au-q") {
+    aUsFiltro = e.target.value;
+    refocus(id, aUsFiltro);
+  }
+  if (id && id.startsWith("d-"))
+    captureDraft();
 });
 document.addEventListener("submit", e => {
   e.preventDefault();
   const f = e.target.id || e.target.dataset.form;
   const btn = e.target.querySelector("[type=submit]");
-  const travar = async fn => { if (btn) btn.disabled = true; try { await fn(); } finally { if (btn && btn.isConnected) btn.disabled = false; } };
-  if (f === "f-login") travar(async () => {
-    const ra = $("#l-ra").value.trim(), s = $("#l-senha").value;
-    if (ra.length < 4) return $("#l-err").textContent = "Informe seu RA.";
-    if (!s) return $("#l-err").textContent = "Informe sua senha.";
-    try { ME = (await api("POST", "/api/login", { ra, senha: s })).usuario; } catch (er) { $("#l-err").textContent = er.message; return; }
-    await recarregar(); go(isAdmin() ? "painel" : "inicio"); toast(`Bem-vindo, ${esc(first(ME.nome))}!`);
-  });
-  if (f === "f-reg") travar(async () => {
-    captureReg(); const s = $("#r-senha").value, c = $("#r-conf").value;
-    let m = ""; if (regDraft.nome.trim().split(/\s+/).length < 2) m = "Informe seu nome completo."; else if (regDraft.cpf.replace(/\D/g, "").length !== 11) m = "Informe os 11 números do CPF."; else if (regDraft.ra.trim().length < 4) m = "Informe seu RA (pelo menos 4 caracteres)."; else if (s.length < 6) m = "A senha precisa ter pelo menos 6 caracteres."; else if (s !== c) m = "As senhas não são iguais."; else if (!regDraft.aceite) m = "Você precisa aceitar os termos de uso para criar a conta.";
-    if (m) return $("#r-err").textContent = m;
-    try { ME = (await api("POST", "/api/cadastro", { ...regDraft, senha: s })).usuario; } catch (er) { $("#r-err").textContent = er.message; return; }
-    regDraft = { nome: "", cpf: "", ra: "", aceite: false }; await recarregar(); go("inicio"); toast("Conta criada. Bem-vindo ao Estudantes S.O.S.!");
-  });
-  if (f === "f-relato") { captureDraft(); let m = ""; if (draft.titulo.trim().length < 5) m = "Dê um título com pelo menos 5 caracteres."; else if (draft.descricao.trim().length < 15) m = "Descreva o problema com um pouco mais de detalhe (mínimo 15 caracteres)."; else if (!draft.local) m = "Selecione o local do problema."; else if (!draft.categoria) m = "Selecione a categoria do problema."; if (m) { $("#d-err").textContent = m; return; } step = 2; render(); window.scrollTo(0, 0); }
-  if (f === "f-perfil") travar(async () => {
-    const body = { nome: $("#e-nome").value, email: $("#e-email").value, telefone: $("#e-tel").value }; if ($("#e-turma")) body.turma = $("#e-turma").value;
-    try { ME = (await api("PATCH", "/api/me", body)).usuario; } catch (er) { $("#e-err").textContent = er.message; return; }
-    closeModal(); render(); toast("Perfil atualizado.");
-  });
-  if (f === "f-senha") travar(async () => {
-    const a = $("#s-atual").value, n = $("#s-nova").value, c = $("#s-conf").value;
-    if (n.length < 6) return $("#s-err").textContent = "A nova senha precisa ter pelo menos 6 caracteres."; if (n !== c) return $("#s-err").textContent = "As novas senhas não são iguais.";
-    try { await api("POST", "/api/me/senha", { atual: a, nova: n }); } catch (er) { $("#s-err").textContent = er.message; return; }
-    closeModal(); toast("Senha alterada.");
-  });
-  if (f === "f-chat") travar(async () => { const t = $("#ch-msg").value.trim(); if (t.length < 3) { toast("Escreva sua mensagem antes de enviar.", "err"); return; } try { const m = (await api("POST", "/api/suporte", { texto: t })).mensagem; SUP.unshift(m); chatModal(); toast("Mensagem enviada ao suporte."); } catch (er) { toast(esc(er.message), "err"); } });
-  if (f === "f-busca") { faqTopic = ""; render(); $("#faq")?.scrollIntoView({ behavior: "smooth" }); }
-  /* admin */
-  if (f === "f-admin-relato") travar(async () => {
-    const st = e.target.querySelector("input[name=st]:checked").value, resp = $("#ar-resp").value.trim();
-    try { const r = (await api("PATCH", `/api/admin/relatos/${e.target.dataset.id}`, { status: st, resposta: resp })).relato; troca(r); } catch (er) { $("#ar-err").textContent = er.message; return; }
-    closeModal(); await recarregar(); render(); toast("Relato atualizado. O aluno foi notificado.");
-  });
-  if (f === "f-novo-admin") travar(async () => { try { await api("POST", "/api/admin/usuarios", { nome: $("#na-nome").value, ra: $("#na-ra").value, email: $("#na-email").value, senha: $("#na-senha").value }); } catch (er) { $("#na-err").textContent = er.message; return; } closeModal(); await recarregar(); render(); toast("Administrador criado."); });
-  if (f === "f-u-senha") travar(async () => { try { await api("PATCH", `/api/admin/usuarios/${e.target.dataset.id}`, { novaSenha: $("#us-nova").value }); } catch (er) { $("#us-err").textContent = er.message; return; } closeModal(); toast("Senha redefinida. A pessoa precisa entrar de novo com a nova senha."); });
-  if (f === "resp-msg") travar(async () => { const t = e.target.querySelector("textarea").value.trim(); try { await api("POST", `/api/admin/mensagens/${e.target.dataset.id}/responder`, { texto: t }); } catch (er) { toast(esc(er.message), "err"); return; } await recarregar(); render(); toast("Resposta enviada."); });
-  if (f === "f-escola") travar(async () => { const body = {}; ["nome", "campus", "endereco", "cidade", "email", "telefone"].forEach(k => body[k] = $("#es-" + k).value); try { CFG.escola = (await api("PUT", "/api/admin/escola", body)).escola; } catch (er) { toast(esc(er.message), "err"); return; } await recarregar(); render(); toast("Dados da escola salvos."); });
+  const travar = async (fn) => {
+    if (btn)
+      btn.disabled = true; try {
+        await fn();
+      }
+    finally {
+      if (btn && btn.isConnected)
+        btn.disabled = false;
+    }
+  };
+  if (f === "f-login")
+    travar(async () => {
+      const ra = $("#l-ra").value.trim(), s = $("#l-senha").value;
+      if (ra.length < 4)
+        return $("#l-err").textContent = "Informe seu RA.";
+      if (!s)
+        return $("#l-err").textContent = "Informe sua senha.";
+      try {
+        ME = (await api("POST", "/api/login", { ra, senha: s })).usuario;
+      }
+      catch (er) {
+        $("#l-err").textContent = er.message;
+        return;
+      }
+      await recarregar();
+      go(isAdmin() ? "painel" : "inicio");
+      toast(`Bem-vindo, ${esc(first(ME.nome))}!`);
+    });
+  if (f === "f-reg")
+    travar(async () => {
+      captureReg();
+      const s = $("#r-senha").value, c = $("#r-conf").value;
+      let m = "";
+      if (regDraft.nome.trim().split(/\s+/).length < 2)
+        m = "Informe seu nome completo.";
+      else if (regDraft.cpf.replace(/\D/g, "").length !== 11)
+        m = "Informe os 11 números do CPF.";
+      else if (regDraft.ra.trim().length < 4)
+        m = "Informe seu RA (pelo menos 4 caracteres).";
+      else if (s.length < 6)
+        m = "A senha precisa ter pelo menos 6 caracteres.";
+      else if (s !== c)
+        m = "As senhas não são iguais.";
+      else if (!regDraft.aceite)
+        m = "Você precisa aceitar os termos de uso para criar a conta.";
+      if (m)
+        return $("#r-err").textContent = m;
+      try {
+        ME = (await api("POST", "/api/cadastro", { ...regDraft, senha: s })).usuario;
+      }
+      catch (er) {
+        $("#r-err").textContent = er.message;
+        return;
+      }
+      regDraft = { nome: "", cpf: "", ra: "", aceite: false };
+      await recarregar();
+      go("inicio");
+      toast("Conta criada. Bem-vindo ao Estudantes S.O.S.!");
+    });
+  if (f === "f-relato") {
+    captureDraft();
+    let m = "";
+    if (draft.titulo.trim().length < 5)
+      m = "Dê um título com pelo menos 5 caracteres.";
+    else if (draft.descricao.trim().length < 15)
+      m = "Descreva o problema com um pouco mais de detalhe (mínimo 15 caracteres).";
+    else if (!draft.local)
+      m = "Selecione o local do problema.";
+    else if (!draft.categoria)
+      m = "Selecione a categoria do problema.";
+    if (m) {
+      $("#d-err").textContent = m;
+      return;
+    }
+    step = 2;
+    render();
+    window.scrollTo(0, 0);
+  }
+  if (f === "f-perfil")
+    travar(async () => {
+      const body = { nome: $("#e-nome").value, email: $("#e-email").value, telefone: $("#e-tel").value };
+      if ($("#e-turma"))
+        body.turma = $("#e-turma").value;
+      try {
+        ME = (await api("PATCH", "/api/me", body)).usuario;
+      }
+      catch (er) {
+        $("#e-err").textContent = er.message;
+        return;
+      }
+      closeModal();
+      render();
+      toast("Perfil atualizado.");
+    });
+  if (f === "f-senha")
+    travar(async () => {
+      const a = $("#s-atual").value, n = $("#s-nova").value, c = $("#s-conf").value;
+      if (n.length < 6)
+        return $("#s-err").textContent = "A nova senha precisa ter pelo menos 6 caracteres.";
+      if (n !== c)
+        return $("#s-err").textContent = "As novas senhas não são iguais.";
+      try {
+        await api("POST", "/api/me/senha", { atual: a, nova: n });
+      }
+      catch (er) {
+        $("#s-err").textContent = er.message;
+        return;
+      }
+      closeModal();
+      toast("Senha alterada.");
+    });
+  if (f === "f-chat")
+    travar(async () => {
+      const t = $("#ch-msg").value.trim(); if (t.length < 3) {
+        toast("Escreva sua mensagem antes de enviar.", "err");
+        return;
+      } try {
+        const m = (await api("POST", "/api/suporte", { texto: t })).mensagem;
+        SUP.unshift(m);
+        chatModal();
+        toast("Mensagem enviada ao suporte.");
+      }
+      catch (er) {
+        toast(esc(er.message), "err");
+      }
+    });
+  if (f === "f-busca") {
+    faqTopic = "";
+    render();
+    $("#faq")?.scrollIntoView({ behavior: "smooth" });
+  }
+  if (f === "f-admin-relato")
+    travar(async () => {
+      const st = e.target.querySelector("input[name=st]:checked").value, resp = $("#ar-resp").value.trim();
+      try {
+        const r = (await api("PATCH", `/api/admin/relatos/${e.target.dataset.id}`, { status: st, resposta: resp })).relato;
+        troca(r);
+      }
+      catch (er) {
+        $("#ar-err").textContent = er.message;
+        return;
+      }
+      closeModal();
+      await recarregar();
+      render();
+      toast("Relato atualizado. O aluno foi notificado.");
+    });
+  if (f === "f-novo-admin")
+    travar(async () => {
+      try {
+        await api("POST", "/api/admin/usuarios", { nome: $("#na-nome").value, ra: $("#na-ra").value, email: $("#na-email").value, senha: $("#na-senha").value });
+      }
+      catch (er) {
+        $("#na-err").textContent = er.message;
+        return;
+      } closeModal(); await recarregar(); render(); toast("Administrador criado.");
+    });
+  if (f === "f-u-senha")
+    travar(async () => {
+      try {
+        await api("PATCH", `/api/admin/usuarios/${e.target.dataset.id}`, { novaSenha: $("#us-nova").value });
+      }
+      catch (er) {
+        $("#us-err").textContent = er.message;
+        return;
+      } closeModal(); toast("Senha redefinida. A pessoa precisa entrar de novo com a nova senha.");
+    });
+  if (f === "resp-msg")
+    travar(async () => {
+      const t = e.target.querySelector("textarea").value.trim(); try {
+        await api("POST", `/api/admin/mensagens/${e.target.dataset.id}/responder`, { texto: t });
+      }
+        catch (er) {
+          toast(esc(er.message), "err");
+          return;
+        } await recarregar(); render(); toast("Resposta enviada.");
+    });
+  if (f === "f-escola")
+    travar(async () => {
+      const body = {};["nome", "campus", "endereco", "cidade", "email", "telefone"].forEach(k => body[k] = $("#es-" + k).value); try {
+        CFG.escola = (await api("PUT", "/api/admin/escola", body)).escola;
+      }
+        catch (er) {
+          toast(esc(er.message), "err");
+          return;
+        } await recarregar(); render(); toast("Dados da escola salvos.");
+    });
 });
-function captureDraft() { ["titulo", "descricao", "local", "categoria"].forEach(k => { const el = $("#d-" + k); if (el) draft[k] = el.value; }); }
-function captureReg() { [["nome", "r-nome"], ["cpf", "r-cpf"], ["ra", "r-ra"]].forEach(([k, id]) => { const el = $("#" + id); if (el) regDraft[k] = el.value; }); const c = $("#r-aceite"); if (c) regDraft.aceite = c.checked; }
+function captureDraft() {
+  ["titulo", "descricao", "local", "categoria"].forEach(k => {
+    const el = $("#d-" + k); if (el)
+      draft[k] = el.value;
+  });
+}
+function captureReg() {
+  [["nome", "r-nome"], ["cpf", "r-cpf"], ["ra", "r-ra"]].forEach(([k, id]) => {
+    const el = $("#" + id); if (el)
+      regDraft[k] = el.value;
+  }); const c = $("#r-aceite"); if (c)
+    regDraft.aceite = c.checked;
+}
 function addFiles(files) {
-  captureDraft(); const room = 5 - draft.fotos.length;
+  captureDraft();
+  const room = 5 - draft.fotos.length;
   const arr = [...files].filter(f => /^image\/(jpeg|png|webp)$/.test(f.type));
-  if (!arr.length) { toast("Escolha fotos em JPG, PNG ou WEBP.", "err"); return; }
-  if (arr.length > room) toast(`Você pode enviar até 5 fotos. ${room ? `Adicionamos ${room}.` : "Remova uma para adicionar outra."}`, "info");
+  if (!arr.length) {
+    toast("Escolha fotos em JPG, PNG ou WEBP.", "err");
+    return;
+  }
+  if (arr.length > room)
+    toast(`Você pode enviar até 5 fotos. ${room ? `Adicionamos ${room}.` : "Remova uma para adicionar outra."}`, "info");
   Promise.all(arr.slice(0, room).map(shrink)).then(urls => { draft.fotos.push(...urls.filter(Boolean)); render(); });
 }
 function shrink(file) { return new Promise(res => { const fr = new FileReader(); fr.onload = () => { const im = new Image(); im.onload = () => { const k = Math.min(1, 1024 / Math.max(im.width, im.height)); const c = document.createElement("canvas"); c.width = Math.round(im.width * k); c.height = Math.round(im.height * k); c.getContext("2d").drawImage(im, 0, 0, c.width, c.height); res(c.toDataURL("image/jpeg", .72)); }; im.onerror = () => res(null); im.src = fr.result; }; fr.onerror = () => res(null); fr.readAsDataURL(file); }); }
 async function enviar() {
-  if (enviando) return; enviando = true; render();
+  if (enviando)
+    return;
+  enviando = true;
+  render();
   try {
     const r = (await api("POST", "/api/relatos", { titulo: draft.titulo, descricao: draft.descricao, local: draft.local, categoria: draft.categoria, fotos: draft.fotos })).relato;
-    REL.unshift(r); lastSent = r; step = 3; draft = { titulo: "", descricao: "", local: "", categoria: "", fotos: [] };
+    REL.unshift(r);
+    lastSent = r;
+    step = 3;
+    draft = { titulo: "", descricao: "", local: "", categoria: "", fotos: [] };
     toast("Relato enviado. Protocolo #" + esc(r.protocolo));
     api("GET", "/api/escola").then(d => { ESC = d.resumo; }).catch(() => { });
-  } catch (er) { toast(esc(er.message), "err"); }
-  enviando = false; render(); window.scrollTo(0, 0);
+  }
+  catch (er) {
+    toast(esc(er.message), "err");
+  }
+  enviando = false;
+  render();
+  window.scrollTo(0, 0);
 }
 function after() {
+  iniciarCelular();
   const d = $("#drop");
-  if (d) { ["dragover", "dragenter"].forEach(ev => d.addEventListener(ev, e => { e.preventDefault(); d.classList.add("over"); })); ["dragleave", "drop"].forEach(ev => d.addEventListener(ev, e => { e.preventDefault(); d.classList.remove("over"); })); d.addEventListener("drop", e => addFiles(e.dataTransfer.files)); }
+  if (d) {
+    ["dragover", "dragenter"].forEach(ev => d.addEventListener(ev, e => { e.preventDefault(); d.classList.add("over"); }));
+    ["dragleave", "drop"].forEach(ev => d.addEventListener(ev, e => { e.preventDefault(); d.classList.remove("over"); }));
+    d.addEventListener("drop", e => addFiles(e.dataTransfer.files));
+  }
   document.querySelectorAll(".desk-bell").forEach(el => { el.style.display = matchMedia("(max-width:720px)").matches ? "none" : ""; });
 }
-/* tooltips dos gráficos */
-let tip; document.addEventListener("mousemove", e => { const t = e.target.closest && e.target.closest("[data-tip]"); if (!t) { tip && (tip.hidden = true); return; } if (!tip) { tip = document.createElement("div"); tip.className = "chart-tip"; document.body.appendChild(tip); } tip.hidden = false; tip.textContent = t.dataset.tip; const x = Math.min(e.clientX + 14, innerWidth - tip.offsetWidth - 8); tip.style.left = x + "px"; tip.style.top = (e.clientY + 14) + "px"; });
+let tip;
+document.addEventListener("mousemove", e => {
+  const t = e.target.closest && e.target.closest("[data-tip]"); if (!t) {
+    tip && (tip.hidden = true);
+    return;
+  } if (!tip) {
+    tip = document.createElement("div");
+    tip.className = "chart-tip";
+    document.body.appendChild(tip);
+  } tip.hidden = false; tip.textContent = t.dataset.tip; const x = Math.min(e.clientX + 14, innerWidth - tip.offsetWidth - 8); tip.style.left = x + "px"; tip.style.top = (e.clientY + 14) + "px";
+});
 boot();
