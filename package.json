@@ -1,0 +1,15 @@
+{
+  "name": "estudantes-sos",
+  "version": "1.0.0",
+  "description": "Estudantes S.O.S. — relatos de problemas de infraestrutura escolar, com painel administrativo. Banco de dados em JSON (Supabase ou arquivo local).",
+  "main": "server.js",
+  "private": true,
+  "scripts": {
+    "start": "node server.js",
+    "criar-admin": "node scripts/criar-admin.js"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "license": "UNLICENSED"
+}
