@@ -1,0 +1,2 @@
+Esta pasta guarda o banco de dados (db.json), as fotos (uploads/) e a chave de sessão.
+Ela é preenchida automaticamente quando o servidor roda.

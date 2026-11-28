@@ -1,0 +1,8 @@
+const { tratar } = require("../lib/app");
+module.exports = async (req, res) => {
+  const ok = await tratar(req, res);
+  if (!ok) {
+    res.statusCode = 404;
+    res.end("Não encontrado");
+  }
+};
